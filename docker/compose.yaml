@@ -1,0 +1,30 @@
+services:
+  tesseract:
+    build:
+      context: ..
+      dockerfile: docker/Dockerfile
+      args:
+        USERNAME: ${USER:-darkmatter}
+        USER_UID: ${UID:-501}
+        USER_GID: ${GID:-20}
+        BUILD_JOBS: ${BUILD_JOBS:-2}
+        GEANT4_VERSION: 11.4.1
+        G4CMP_VERSION: g4cmp-V10-05-00
+
+    image: tesseract-g4cmp:geant4-11.4.1-g4cmp-10.05
+    platform: ${DOCKER_PLATFORM:-linux/amd64}
+    stdin_open: true
+    tty: true
+    container_name: tesseract-g4cmp
+
+    volumes:
+      - ..:/tools/tesseract-g4cmp:rw
+      - tesseract-build:/tools/tesseract-g4cmp-build
+
+    environment:
+      DISPLAY: host.docker.internal:0
+
+    command: /bin/bash
+
+volumes:
+  tesseract-build:

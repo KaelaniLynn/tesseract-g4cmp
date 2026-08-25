@@ -1,0 +1,14 @@
+.git
+.gitignore
+.DS_Store
+
+build
+*-build
+CMakeFiles
+CMakeCache.txt
+
+output
+results
+*.root
+*.log
+*.out
