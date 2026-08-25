@@ -1,0 +1,32 @@
+# macOS
+.DS_Store
+
+# CMake/build products
+build/
+*-build/
+CMakeFiles/
+CMakeCache.txt
+cmake_install.cmake
+install_manifest.txt
+Makefile
+compile_commands.json
+
+# Compiled files
+*.o
+*.a
+*.so
+*.dylib
+
+# Simulation output
+output/
+results/
+*.root
+*.log
+*.out
+
+# Editor files
+*.swp
+*~
+.vscode/
+.idea/
+GNUmakefile

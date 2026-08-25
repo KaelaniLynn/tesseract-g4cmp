@@ -1,0 +1,24 @@
+# TESSERACT single-QET geometry visualization
+
+/control/verbose 1
+/run/verbose 1
+/run/initialize
+
+/vis/open
+/vis/viewer/set/autoRefresh false
+/vis/viewer/set/background white
+/vis/viewer/set/style surface
+/vis/viewer/set/auxiliaryEdge true
+/vis/viewer/set/lineSegmentsPerCircle 100
+
+/vis/drawVolume
+/vis/scene/add/axes 0 0 0 0.5 mm
+
+# Look almost straight down at the top sensor surface, with a slight tilt so
+# the film placement above the silicon can still be perceived.
+/vis/viewer/set/viewpointThetaPhi 10 0
+/vis/viewer/set/upVector 0 1 0
+/vis/viewer/zoom 14
+
+/vis/viewer/set/autoRefresh true
+/vis/viewer/refresh
