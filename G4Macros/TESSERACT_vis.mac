@@ -1,10 +1,12 @@
-# TESSERACT single-QET geometry visualization
+# TESSERACT single-QET geometry VRML export
 
 /control/verbose 1
 /run/verbose 1
 /run/initialize
 
-/vis/open
+# Write the visualization to a VRML file.
+/vis/open VRML2FILE
+
 /vis/viewer/set/autoRefresh false
 /vis/viewer/set/background white
 /vis/viewer/set/style surface
@@ -12,13 +14,13 @@
 /vis/viewer/set/lineSegmentsPerCircle 100
 
 /vis/drawVolume
-/vis/scene/add/axes 0 0 0 0.5 mm
 
-# Look almost straight down at the top sensor surface, with a slight tilt so
-# the film placement above the silicon can still be perceived.
+# Initial viewpoint stored in the VRML scene.
 /vis/viewer/set/viewpointThetaPhi 10 0
 /vis/viewer/set/upVector 0 1 0
 /vis/viewer/zoom 14
 
-/vis/viewer/set/autoRefresh true
 /vis/viewer/refresh
+
+# Close and write the VRML file.
+/vis/viewer/flush

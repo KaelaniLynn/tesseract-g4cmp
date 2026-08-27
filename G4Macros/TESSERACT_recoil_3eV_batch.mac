@@ -1,0 +1,77 @@
+# TESSERACT 3 eV silicon nuclear-recoil simulation
+
+# This configuration:
+#   - permits up to N phonon boundary reflections;
+#   - tracks phonons down to the approximate Al pair-breaking threshold;
+#   - preserves every material-boundary interaction;
+#   - preserves all important QET processes;
+#   - samples routine phonon and QP transport steps;
+#   - keeps the exact event summary.
+
+
+
+# !!! Geant4 terminal output !!!
+
+# Keep terminal printing low for better performance
+/control/verbose 0
+/run/verbose 0
+/event/verbose 0
+/tracking/verbose 0
+
+
+# !!! G4CMP particle production !!!!
+
+# Downsample the initial phonon population
+
+# With minParticles = 1, G4CMP still generates at least one representative phonon and assigns it a statistical weight
+/g4cmp/producePhonons 0.01
+
+# Retain charge-carrier production if the recoil creates any
+/g4cmp/produceCharges 1
+
+# Require at least one representative particle
+/g4cmp/minParticles 1
+
+# Use the Lindhard model to partition nuclear-recoil energy
+/g4cmp/NIELPartition Lindhard
+
+# Detector operating temperature
+/g4cmp/temperature 0.05 K
+
+
+# !!! Phonon transport !!!
+
+# Maximum allowed number of boundary reflections per phonon track
+/g4cmp/phononBounces 150
+
+# Aluminum gap in the detector model: Delta_Al = 176 micro-eV
+# Approximate pair-breaking threshold: 2 Delta_Al = 352 micro-eV = 0.000352 eV
+
+# Phonons below this energy cannot directly break Al Cooper pairs
+/g4cmp/minEPhonons 0.00035 eV
+
+
+# !!! Construct the detector and physics processes !!!
+
+/run/initialize
+
+# Detailed output controls
+
+# Enable the detailed track file
+/tesseract/output/writeTrackSteps true
+
+# Save every Nth routine phonon step
+
+# Every boundary step, first/final step, downconversion, and pair-breaking step is saved
+/tesseract/output/phononStepStride 1
+
+# Save every Nth routine QP diffusion step
+
+# Every boundary step, first/final step, pair-breaking-related step, trapping, recombination, and QP phonon-radiation step is saved regardless 
+/tesseract/output/qpStepStride 1
+
+
+# !!! Run !!!
+
+/run/printProgress 1
+/run/beamOn 10
