@@ -7,29 +7,44 @@
 #define QuasiparticleSteppingAction_hh 1
 
 #include "G4UserSteppingAction.hh"
+#include "globals.hh"
 
 #include <fstream>
 
 class G4Step;
+class G4GenericMessenger;
+class TESSERACTEventAction;
 
-class QuasiparticleSteppingAction : public G4UserSteppingAction
-{
-public:
+class QuasiparticleSteppingAction
+    : public G4UserSteppingAction {
+ public:
+  explicit QuasiparticleSteppingAction(
+      TESSERACTEventAction* eventAction);
 
-  QuasiparticleSteppingAction();
-  virtual ~QuasiparticleSteppingAction();
-  virtual void UserSteppingAction(const G4Step* step);
-  void ExportStepInformation( const G4Step * step );
-  
-private:
+  ~QuasiparticleSteppingAction() override;
 
-  //Step info output file
+  void UserSteppingAction(
+      const G4Step* step) override;
+
+  void ExportStepInformation(
+      const G4Step* step);
+
+ private:
+  // step-information output file
   std::ofstream fOutputFile;
-  
-  
-  
-  
+
+  TESSERACTEventAction* fEventAction;
+
+  // output controls
+  G4bool fWriteTrackSteps;
+
+  // save every Nth routine phonon step
+  G4int fPhononStepStride;
+
+  // save every Nth routine QP diffusion step
+  G4int fQPStepStride;
+
+  G4GenericMessenger* fMessenger;
 };
 
 #endif
-

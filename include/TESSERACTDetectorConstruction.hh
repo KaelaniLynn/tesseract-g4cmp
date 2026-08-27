@@ -8,8 +8,6 @@ class G4CMPSurfaceProperty;
 class G4Material;
 class G4VPhysicalVolume;
 
-// First-stage geometry for the TESSERACT two-channel silicon detector
-
 class TESSERACTDetectorConstruction : public G4VUserDetectorConstruction {
  public:
   TESSERACTDetectorConstruction();
@@ -31,6 +29,7 @@ class TESSERACTDetectorConstruction : public G4VUserDetectorConstruction {
   G4CMPSurfaceProperty* fSiAlInterface;
   G4CMPSurfaceProperty* fSiWInterface;
   G4CMPSurfaceProperty* fAlWInterface;
+  G4CMPSurfaceProperty* fAlAlInterface;
   G4CMPSurfaceProperty* fAlVacInterface;
 
   G4bool fConstructed;

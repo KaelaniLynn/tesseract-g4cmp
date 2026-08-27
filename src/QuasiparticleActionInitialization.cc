@@ -8,10 +8,13 @@
 #include "QuasiparticleActionInitialization.hh"
 #include "QuasiparticlePrimaryGeneratorAction.hh"
 #include "QuasiparticleSteppingAction.hh"
+#include "TESSERACTEventAction.hh"
 #include "G4CMPStackingAction.hh"
 
 void QuasiparticleActionInitialization::Build() const {
   SetUserAction(new QuasiparticlePrimaryGeneratorAction);
   SetUserAction(new G4CMPStackingAction);
-  SetUserAction(new QuasiparticleSteppingAction);
+  auto* eventAction = new TESSERACTEventAction;
+  SetUserAction(eventAction);
+  SetUserAction(new QuasiparticleSteppingAction(eventAction));
 } 

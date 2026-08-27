@@ -13,11 +13,8 @@
 #define QuasiparticlePrimaryGeneratorAction_h 1
 
 #include "G4VUserPrimaryGeneratorAction.hh"
-#include "G4GeneralParticleSource.hh"
 #include "globals.hh"
 
-
-class G4ParticleGun;
 class G4Event;
 
 class QuasiparticlePrimaryGeneratorAction : public G4VUserPrimaryGeneratorAction
@@ -26,15 +23,9 @@ public:
   QuasiparticlePrimaryGeneratorAction();    
   virtual ~QuasiparticlePrimaryGeneratorAction();
 
-  public:
-    virtual void GeneratePrimaries(G4Event*);
-
-  private:
-    G4GeneralParticleSource*                fParticleGun;
+  virtual void GeneratePrimaries(G4Event*);
 
 };
 
 
 #endif
-
-

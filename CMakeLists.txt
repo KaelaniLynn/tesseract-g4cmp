@@ -53,6 +53,7 @@ set(quasiparticle_SOURCES
     ${CMAKE_CURRENT_SOURCE_DIR}/src/TESSERACTDetectorConstruction.cc
     ${CMAKE_CURRENT_SOURCE_DIR}/src/QuasiparticlePrimaryGeneratorAction.cc
     ${CMAKE_CURRENT_SOURCE_DIR}/src/QuasiparticleSteppingAction.cc
+    ${CMAKE_CURRENT_SOURCE_DIR}/src/TESSERACTEventAction.cc
     )
     
 if(USE_GEANT4_STATIC_LIBS)

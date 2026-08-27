@@ -4,7 +4,7 @@
 #include "G4SystemOfUnits.hh"
 #include "globals.hh"
 
-// Geometry constants for the first TESSERACT validation model
+// geometry constants
 // G4Box accepts half-lengths, while these constants are full dimensions
 namespace TESSERACTDetectorParameters {
 
