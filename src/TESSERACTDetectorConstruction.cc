@@ -357,78 +357,89 @@ void TESSERACTDetectorConstruction::SetupGeometry() {
 
   // Silicon-vacuum boundary
 
-  if (!fConstructed) {
-    // initial baseline -> perfectly reflecting for phonons
-    // look into changing/physically sound value??
+    if (!fConstructed) {
+    // Surface-model baseline
+
+    // G4CMPSurfaceProperty arguments:
+    // name,
+    // charge absorption, charge reflection,
+    // electron min k, hole min k,
+    // phonon absorption, phonon reflection,
+    // phonon specular fraction, phonon min k,
+    // QP absorption, QP reflection
+
+    // Literature-informed initial Si-Al transmission
+    // Scan 0.30, 0.40, and 0.55 later !!!
+    const G4double siAlTransmission = 0.40;
+
+    // G4CMP applies reflection after absorption
+    // With zero absorption: transmission = 1 - reflection.
+    const G4double siAlReflection =
+        1.0 - siAlTransmission;
+
+    // Exposed silicon surface
+
+    // Provisional lossless, specular baseline:
+    //   phonon absorption = 0
+    //   phonon reflection = 1
+    //   specular fraction = 1
     fSiVacInterface = new G4CMPSurfaceProperty(
         "SiVacSurf",
         0.0, 1.0, 0.0, 0.0,
-        0.0, 1.0, 0.0, 0.0,
+        0.0, 1.0, 1.0, 0.0,
         0.0, 1.0);
 
-    const G4double GHz = 1.e9 * hertz;
+    // Silicon-aluminum interface
 
-    const std::vector<G4double> anharmonicCoefficients = {
-        0.0,
-        0.0,
-        0.0,
-        0.0,
-        0.0,
-        1.51e-14};
+    // Central literature-informed value:
+    //   transmission = 0.40
+    //   reflection   = 0.60
 
-    const std::vector<G4double> diffuseCoefficients;
-    const std::vector<G4double> specularCoefficients;
-
-    fSiVacInterface->AddScatteringProperties(
-        520.0,
-        350.0,
-        anharmonicCoefficients,
-        diffuseCoefficients,
-        specularCoefficients,
-        GHz,
-        GHz,
-        GHz);
-
+    // Reflected phonons are initially modeled as specular & QPs are confined to the aluminum
     fSiAlInterface = new G4CMPSurfaceProperty(
         "SiAlSurf",
         0.0, 1.0, 0.0, 0.0,
-        0.0, 0.0, 0.0, 0.0,
-        0.0, 0.0);
+        0.0, siAlReflection, 1.0, 0.0,
+        0.0, 1.0);
 
-    fSiAlInterface->AddScatteringProperties(
-        520.0,
-        350.0,
-        anharmonicCoefficients,
-        diffuseCoefficients,
-        specularCoefficients,
-        GHz,
-        GHz,
-        GHz);
+    // Silicon-tungsten interface
 
+    // Provisional ideal absorber
     fSiWInterface = new G4CMPSurfaceProperty(
         "SiWSurf",
         1.0, 0.0, 0.0, 0.0,
         1.0, 0.0, 0.0, 0.0,
         1.0, 0.0);
 
+    // Aluminum-tungsten interface
+
+    // Provisional ideal absorber: QPs reaching W are counted as collected
     fAlWInterface = new G4CMPSurfaceProperty(
         "AlWSurf",
         1.0, 0.0, 0.0, 0.0,
         1.0, 0.0, 0.0, 0.0,
         1.0, 0.0);
 
+    // Aluminum-aluminum interface
+    // Treat the fin and contact as continuous aluminum
+    // Zero absorption and reflection leaves transmission
     fAlAlInterface = new G4CMPSurfaceProperty(
         "AlAlSurf",
         0.0, 0.0, 0.0, 0.0,
         0.0, 0.0, 0.0, 0.0,
         0.0, 0.0);
 
+    // Exposed aluminum surface
+
+    // Provisional perfectly reflecting boundary.
+    // pSpecProb = 0 gives diffuse phonon reflection.
+    // QPs remain confined to the aluminum.
     fAlVacInterface = new G4CMPSurfaceProperty(
         "AlVacSurf",
         0.0, 1.0, 0.0, 0.0,
         0.0, 1.0, 0.0, 0.0,
         0.0, 1.0);
-  }
+    }
 
   // Silicon substrate
 
