@@ -22,7 +22,19 @@ TESSERACTEventAction::TESSERACTEventAction()
       fQuasiparticleTracks(0),
       fElectronTracks(0),
       fHoleTracks(0),
-      fOtherTracks(0) {
+      fOtherTracks(0),
+      fTotalSteps(0),
+      fPhononSteps(0),
+      fQuasiparticleSteps(0),
+      fQPDiffusionSteps(0),
+      fTransportationSteps(0),
+      fPhononScatteringSteps(0),
+      fPhononDownconversionSteps(0),
+      fPairBreakingSteps(0),
+      fQPRadiatesPhononSteps(0),
+      fQPLocalTrappingSteps(0),
+      fQPRecombinationSteps(0),
+      fOtherProcessSteps(0) {
   fOutputFile.open(
       "TESSERACTEventSummary.csv",
       std::ios::trunc);
@@ -46,7 +58,19 @@ TESSERACTEventAction::TESSERACTEventAction()
       << "quasiparticle_tracks,"
       << "electron_tracks,"
       << "hole_tracks,"
-      << "other_tracks\n";
+      << "other_tracks,"
+      << "total_steps,"
+      << "phonon_steps,"
+      << "quasiparticle_steps,"
+      << "qp_diffusion_steps,"
+      << "transportation_steps,"
+      << "phonon_scattering_steps,"
+      << "phonon_downconversion_steps,"
+      << "pair_breaking_steps,"
+      << "qp_radiates_phonon_steps,"
+      << "qp_local_trapping_steps,"
+      << "qp_recombination_steps,"
+      << "other_process_steps\n";
 
   fOutputFile.flush();
 }
@@ -75,6 +99,19 @@ void TESSERACTEventAction::Reset() {
   fHoleTracks = 0;
   fOtherTracks = 0;
 
+  fTotalSteps = 0;
+  fPhononSteps = 0;
+  fQuasiparticleSteps = 0;
+  fQPDiffusionSteps = 0;
+  fTransportationSteps = 0;
+  fPhononScatteringSteps = 0;
+  fPhononDownconversionSteps = 0;
+  fPairBreakingSteps = 0;
+  fQPRadiatesPhononSteps = 0;
+  fQPLocalTrappingSteps = 0;
+  fQPRecombinationSteps = 0;
+  fOtherProcessSteps = 0;
+
   fPhononsSeenInAluminum.clear();
   fQuasiparticlesSeenInTungsten.clear();
   fPairBreakingPhonons.clear();
@@ -87,7 +124,7 @@ void TESSERACTEventAction::BeginOfEventAction(
 
 void TESSERACTEventAction::EndOfEventAction(
     const G4Event* event) {
-  // sum the actual energies of all primary particles
+  // G4CMP downsampling represents many physical particles with one statistical primary -> weight included here
   G4double initialEnergy = 0.0;
 
   for (G4int vertexIndex = 0;
@@ -103,7 +140,9 @@ void TESSERACTEventAction::EndOfEventAction(
     for (const auto* primary = vertex->GetPrimary();
          primary != nullptr;
          primary = primary->GetNext()) {
-      initialEnergy += primary->GetKineticEnergy();
+      initialEnergy +=
+          primary->GetWeight()
+          * primary->GetKineticEnergy();
     }
   }
 
@@ -142,7 +181,19 @@ void TESSERACTEventAction::EndOfEventAction(
       << fQuasiparticleTracks << ','
       << fElectronTracks << ','
       << fHoleTracks << ','
-      << fOtherTracks << '\n';
+      << fOtherTracks << ','
+      << fTotalSteps << ','
+      << fPhononSteps << ','
+      << fQuasiparticleSteps << ','
+      << fQPDiffusionSteps << ','
+      << fTransportationSteps << ','
+      << fPhononScatteringSteps << ','
+      << fPhononDownconversionSteps << ','
+      << fPairBreakingSteps << ','
+      << fQPRadiatesPhononSteps << ','
+      << fQPLocalTrappingSteps << ','
+      << fQPRecombinationSteps << ','
+      << fOtherProcessSteps << '\n';
 
   // avoid forcing a disk write after every event
   if ((event->GetEventID() + 1) % 1000 == 0) {
@@ -216,5 +267,41 @@ void TESSERACTEventAction::CountTrack(
     ++fHoleTracks;
   } else {
     ++fOtherTracks;
+  }
+}
+
+void TESSERACTEventAction::CountStep(
+    const G4String& particleName,
+    const G4String& processName) {
+  ++fTotalSteps;
+
+  if (particleName.find("phonon") != std::string::npos) {
+    ++fPhononSteps;
+  } else if (
+      particleName.find("BogoliubovQP")
+      != std::string::npos) {
+    ++fQuasiparticleSteps;
+  }
+
+  if (processName == "qpDiffusion") {
+    ++fQPDiffusionSteps;
+  } else if (processName == "Transportation") {
+    ++fTransportationSteps;
+  } else if (
+      processName.find("Scattering") != std::string::npos
+      || processName.find("scattering") != std::string::npos) {
+    ++fPhononScatteringSteps;
+  } else if (processName == "phononDownconversion") {
+    ++fPhononDownconversionSteps;
+  } else if (processName == "scPairBreaking") {
+    ++fPairBreakingSteps;
+  } else if (processName == "qpRadiatesPhonon") {
+    ++fQPRadiatesPhononSteps;
+  } else if (processName == "qpLocalTrapping") {
+    ++fQPLocalTrappingSteps;
+  } else if (processName == "qpRecombination") {
+    ++fQPRecombinationSteps;
+  } else {
+    ++fOtherProcessSteps;
   }
 }

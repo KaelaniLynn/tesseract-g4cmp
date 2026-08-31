@@ -288,6 +288,12 @@ void QuasiparticleSteppingAction::
 
   if (fEventAction) {
 
+    // Count every simulated step by particle and limiting process.
+    // This is independent of the optional detailed TrackSteps CSV.
+    fEventAction->CountStep(
+        particleName,
+        processName);
+
     // standard Geant4 deposited energy
 
     // G4CMP phonon/QP processes frequently report zero ordinary deposited energy because energy is transferred through track creation and conversion instead

@@ -35,6 +35,10 @@ class TESSERACTEventAction : public G4UserEventAction {
 
   void CountTrack(const G4String& particleName);
 
+  void CountStep(
+      const G4String& particleName,
+      const G4String& processName);
+
  private:
   void Reset();
 
@@ -58,6 +62,19 @@ class TESSERACTEventAction : public G4UserEventAction {
   G4int fElectronTracks;
   G4int fHoleTracks;
   G4int fOtherTracks;
+
+  G4long fTotalSteps;
+  G4long fPhononSteps;
+  G4long fQuasiparticleSteps;
+  G4long fQPDiffusionSteps;
+  G4long fTransportationSteps;
+  G4long fPhononScatteringSteps;
+  G4long fPhononDownconversionSteps;
+  G4long fPairBreakingSteps;
+  G4long fQPRadiatesPhononSteps;
+  G4long fQPLocalTrappingSteps;
+  G4long fQPRecombinationSteps;
+  G4long fOtherProcessSteps;
 
   // prevent repeated crossings by the same track from being counted multiple times
   std::unordered_set<G4int> fPhononsSeenInAluminum;
