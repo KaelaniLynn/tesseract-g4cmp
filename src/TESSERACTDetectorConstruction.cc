@@ -18,6 +18,7 @@
 #include "G4RunManager.hh"
 #include "G4SolidStore.hh"
 //#include "G4SubtractionSolid.hh"
+#include "G4UnionSolid.hh"
 #include "G4SystemOfUnits.hh"
 #include "G4ThreeVector.hh"
 #include "G4VisAttributes.hh"
@@ -329,6 +330,12 @@ void TESSERACTDetectorConstruction::SetupGeometry() {
   const G4double aluminumCutoutX = 26.0 * um;
   const G4double aluminumCutoutY = 13.0 * um;
 
+  // The lower fin and raised Al contact are combined with G4UnionSolid.
+  // Boolean operands must overlap by a finite amount rather than merely
+  // sharing an exact polygon edge.  The overlap is applied only to the
+  // raised contact, so it does not create an Al-W or Al-Si overlap.
+  const G4double aluminumUnionOverlap = 1.0 * nm;
+
   // World
 
   auto* worldSolid = new G4Box(
@@ -374,8 +381,7 @@ void TESSERACTDetectorConstruction::SetupGeometry() {
 
     // G4CMP applies reflection after absorption
     // With zero absorption: transmission = 1 - reflection.
-    const G4double siAlReflection =
-        1.0 - siAlTransmission;
+    const G4double siAlReflection = 1.0 - siAlTransmission;
 
     // Exposed silicon surface
 
@@ -419,15 +425,6 @@ void TESSERACTDetectorConstruction::SetupGeometry() {
         1.0, 0.0, 0.0, 0.0,
         1.0, 0.0, 0.0, 0.0,
         1.0, 0.0);
-
-    // Aluminum-aluminum interface
-    // Treat the fin and contact as continuous aluminum
-    // Zero absorption and reflection leaves transmission
-    fAlAlInterface = new G4CMPSurfaceProperty(
-        "AlAlSurf",
-        0.0, 0.0, 0.0, 0.0,
-        0.0, 0.0, 0.0, 0.0,
-        0.0, 0.0);
 
     // Exposed aluminum surface
 
@@ -586,14 +583,14 @@ void TESSERACTDetectorConstruction::SetupGeometry() {
   const auto aluminumLeftContactVertices = MakeLeftAlContact(
       aluminumCutoutX,
       tesRectangleLength,
-      tesRectangleWidth,
-      tesSemicircleRadius);
+      tesRectangleWidth + 2.0 * aluminumUnionOverlap,
+      tesSemicircleRadius + aluminumUnionOverlap);
 
   const auto aluminumRightContactVertices = MakeRightAlContact(
       aluminumCutoutX,
       tesRectangleLength,
-      tesRectangleWidth,
-      tesSemicircleRadius);
+      tesRectangleWidth + 2.0 * aluminumUnionOverlap,
+      tesSemicircleRadius + aluminumUnionOverlap);
 
   auto* aluminumLeftFinSolid = new G4ExtrudedSolid(
       "AluminumLeftFin_solid",
@@ -631,25 +628,43 @@ void TESSERACTDetectorConstruction::SetupGeometry() {
       G4TwoVector(),
       1.0);
 
-  auto* aluminumLeftFinLogical = new G4LogicalVolume(
+  // Treat each fin and its contact as one continuous aluminum solid.
+  // The contact is displaced upward by the tungsten thickness relative
+  // to the base fin.  Its 1 nm lateral extension gives the two Boolean
+  // operands a real overlap and removes the ambiguous shared edge that
+  // can make G4CMP fail to locate a boundary surface point.
+  const G4double aluminumContactOffsetZ =
+      aluminumContactCenterZ - aluminumBaseCenterZ;
+
+  auto* aluminumLeftSolid = new G4UnionSolid(
+      "AluminumLeft_solid",
       aluminumLeftFinSolid,
-      fAluminum,
-      "AluminumLeftFin_log");
-
-  auto* aluminumRightFinLogical = new G4LogicalVolume(
-      aluminumRightFinSolid,
-      fAluminum,
-      "AluminumRightFin_log");
-
-  auto* aluminumLeftContactLogical = new G4LogicalVolume(
       aluminumLeftContactSolid,
-      fAluminum,
-      "AluminumLeftContact_log");
+      nullptr,
+      G4ThreeVector(
+          0.0,
+          0.0,
+          aluminumContactOffsetZ));
 
-  auto* aluminumRightContactLogical = new G4LogicalVolume(
+  auto* aluminumRightSolid = new G4UnionSolid(
+      "AluminumRight_solid",
+      aluminumRightFinSolid,
       aluminumRightContactSolid,
+      nullptr,
+      G4ThreeVector(
+          0.0,
+          0.0,
+          aluminumContactOffsetZ));
+
+  auto* aluminumLeftLogical = new G4LogicalVolume(
+      aluminumLeftSolid,
       fAluminum,
-      "AluminumRightContact_log");
+      "AluminumLeft_log");
+
+  auto* aluminumRightLogical = new G4LogicalVolume(
+      aluminumRightSolid,
+      fAluminum,
+      "AluminumRight_log");
 
   auto* aluminumVis = new G4VisAttributes(
       G4Colour(0.25, 0.65, 0.95));
@@ -657,60 +672,32 @@ void TESSERACTDetectorConstruction::SetupGeometry() {
   aluminumVis->SetVisibility(true);
   aluminumVis->SetForceSolid(true);
 
-  aluminumLeftFinLogical->SetVisAttributes(aluminumVis);
-  aluminumRightFinLogical->SetVisAttributes(aluminumVis);
-  aluminumLeftContactLogical->SetVisAttributes(aluminumVis);
-  aluminumRightContactLogical->SetVisAttributes(aluminumVis);
+  aluminumLeftLogical->SetVisAttributes(aluminumVis);
+  aluminumRightLogical->SetVisAttributes(aluminumVis);
 
-  // Place the left Al fin
-  auto* aluminumLeftFinPhys = new G4PVPlacement(
+  // Place the left Al fin and contact as one physical volume
+  auto* aluminumLeftPhys = new G4PVPlacement(
       nullptr,
       G4ThreeVector(
           0.0,
           0.0,
           aluminumBaseCenterZ),
-      aluminumLeftFinLogical,
-      "AluminumLeftFin",
+      aluminumLeftLogical,
+      "AluminumLeft",
       worldLogical,
       false,
       0,
       checkOverlaps);
 
-  // Place the right Al fin
-  auto* aluminumRightFinPhys = new G4PVPlacement(
+  // Place the right Al fin and contact as one physical volume
+  auto* aluminumRightPhys = new G4PVPlacement(
       nullptr,
       G4ThreeVector(
           0.0,
           0.0,
           aluminumBaseCenterZ),
-      aluminumRightFinLogical,
-      "AluminumRightFin",
-      worldLogical,
-      false,
-      1,
-      checkOverlaps);
-
-  auto* aluminumLeftContactPhys = new G4PVPlacement(
-      nullptr,
-      G4ThreeVector(
-          0.0,
-          0.0,
-          aluminumContactCenterZ),
-      aluminumLeftContactLogical,
-      "AluminumLeftContact",
-      worldLogical,
-      false,
-      0,
-      checkOverlaps);
-
-  auto* aluminumRightContactPhys = new G4PVPlacement(
-      nullptr,
-      G4ThreeVector(
-          0.0,
-          0.0,
-          aluminumContactCenterZ),
-      aluminumRightContactLogical,
-      "AluminumRightContact",
+      aluminumRightLogical,
+      "AluminumRight",
       worldLogical,
       false,
       1,
@@ -724,10 +711,8 @@ void TESSERACTDetectorConstruction::SetupGeometry() {
   const G4double aluminumQPTrapTime = 10.0 * us;
 
   const std::vector<G4VPhysicalVolume*> aluminumVolumes = {
-      aluminumLeftFinPhys,
-      aluminumRightFinPhys,
-      aluminumLeftContactPhys,
-      aluminumRightContactPhys};
+      aluminumLeftPhys,
+      aluminumRightPhys};
 
   for (auto* aluminumPhys : aluminumVolumes) {
     auto* physicalAluminumLattice = new G4LatticePhysical(
@@ -747,24 +732,24 @@ void TESSERACTDetectorConstruction::SetupGeometry() {
   new G4CMPLogicalBorderSurface(
       "border_silicon_to_left_aluminum",
       substratePhys,
-      aluminumLeftFinPhys,
+      aluminumLeftPhys,
       fSiAlInterface);
 
   new G4CMPLogicalBorderSurface(
       "border_left_aluminum_to_silicon",
-      aluminumLeftFinPhys,
+      aluminumLeftPhys,
       substratePhys,
       fSiAlInterface);
 
   new G4CMPLogicalBorderSurface(
       "border_silicon_to_right_aluminum",
       substratePhys,
-      aluminumRightFinPhys,
+      aluminumRightPhys,
       fSiAlInterface);
 
   new G4CMPLogicalBorderSurface(
       "border_right_aluminum_to_silicon",
-      aluminumRightFinPhys,
+      aluminumRightPhys,
       substratePhys,
       fSiAlInterface);
 
@@ -781,76 +766,28 @@ void TESSERACTDetectorConstruction::SetupGeometry() {
       fSiWInterface);
 
   new G4CMPLogicalBorderSurface(
-      "border_tungsten_to_left_aluminum_contact",
+      "border_tungsten_to_left_aluminum",
       tesPhys,
-      aluminumLeftContactPhys,
+      aluminumLeftPhys,
       fAlWInterface);
 
   new G4CMPLogicalBorderSurface(
-      "border_tungsten_to_left_aluminum_fin",
-      tesPhys,
-      aluminumLeftFinPhys,
-      fAlWInterface);
-
-  new G4CMPLogicalBorderSurface(
-      "border_left_aluminum_fin_to_tungsten",
-      aluminumLeftFinPhys,
+      "border_left_aluminum_to_tungsten",
+      aluminumLeftPhys,
       tesPhys,
       fAlWInterface);
 
   new G4CMPLogicalBorderSurface(
-      "border_left_aluminum_contact_to_tungsten",
-      aluminumLeftContactPhys,
+      "border_tungsten_to_right_aluminum",
       tesPhys,
+      aluminumRightPhys,
       fAlWInterface);
 
   new G4CMPLogicalBorderSurface(
-      "border_tungsten_to_right_aluminum_contact",
-      tesPhys,
-      aluminumRightContactPhys,
-      fAlWInterface);
-
-  new G4CMPLogicalBorderSurface(
-      "border_tungsten_to_right_aluminum_fin",
-      tesPhys,
-      aluminumRightFinPhys,
-      fAlWInterface);
-
-  new G4CMPLogicalBorderSurface(
-      "border_right_aluminum_fin_to_tungsten",
-      aluminumRightFinPhys,
+      "border_right_aluminum_to_tungsten",
+      aluminumRightPhys,
       tesPhys,
       fAlWInterface);
-
-  new G4CMPLogicalBorderSurface(
-      "border_right_aluminum_contact_to_tungsten",
-      aluminumRightContactPhys,
-      tesPhys,
-      fAlWInterface);
-
-  new G4CMPLogicalBorderSurface(
-      "border_left_aluminum_to_left_contact",
-      aluminumLeftFinPhys,
-      aluminumLeftContactPhys,
-      fAlAlInterface);
-
-  new G4CMPLogicalBorderSurface(
-      "border_left_contact_to_left_aluminum",
-      aluminumLeftContactPhys,
-      aluminumLeftFinPhys,
-      fAlAlInterface);
-
-  new G4CMPLogicalBorderSurface(
-      "border_right_aluminum_to_right_contact",
-      aluminumRightFinPhys,
-      aluminumRightContactPhys,
-      fAlAlInterface);
-
-  new G4CMPLogicalBorderSurface(
-      "border_right_contact_to_right_aluminum",
-      aluminumRightContactPhys,
-      aluminumRightFinPhys,
-      fAlAlInterface);
 
   G4int aluminumSurfaceIndex = 0;
   for (auto* aluminumPhys : aluminumVolumes) {
