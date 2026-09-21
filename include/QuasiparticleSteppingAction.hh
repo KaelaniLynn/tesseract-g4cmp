@@ -15,34 +15,39 @@ class G4Step;
 class G4GenericMessenger;
 class TESSERACTEventAction;
 
-class QuasiparticleSteppingAction
-    : public G4UserSteppingAction {
+class QuasiparticleSteppingAction : public G4UserSteppingAction {
  public:
   explicit QuasiparticleSteppingAction(
       TESSERACTEventAction* eventAction);
 
   ~QuasiparticleSteppingAction() override;
 
-  void UserSteppingAction(
-      const G4Step* step) override;
+  void UserSteppingAction(const G4Step* step) override;
 
-  void ExportStepInformation(
-      const G4Step* step);
+  void ExportStepInformation(const G4Step* step);
 
  private:
-  // step-information output file
+  // Step-information output file.
   std::ofstream fOutputFile;
 
   TESSERACTEventAction* fEventAction;
 
-  // output controls
+  // Output controls.
   G4bool fWriteTrackSteps;
 
-  // save every Nth routine phonon step
+  // Save every Nth routine phonon step.
   G4int fPhononStepStride;
 
-  // save every Nth routine QP diffusion step
+  // Save every Nth routine QP diffusion step.
   G4int fQPStepStride;
+
+  // Write a row for every geometry-boundary crossing.
+  // A phonon that reflects hundreds of times writes hundreds of rows,
+  // so this is off by default.
+  G4bool fWriteBoundarySteps;
+
+  G4int fLastTrackID = -1;
+  G4String fLastVolumeName;
 
   G4GenericMessenger* fMessenger;
 };

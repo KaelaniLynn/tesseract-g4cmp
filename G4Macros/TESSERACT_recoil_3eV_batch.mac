@@ -9,7 +9,6 @@
 #   - keeps the exact event summary.
 
 
-
 # !!! Geant4 terminal output !!!
 
 # Keep terminal printing low for better performance
@@ -24,7 +23,7 @@
 # Downsample the initial phonon population
 
 # With minParticles = 1, G4CMP still generates at least one representative phonon and assigns it a statistical weight
-/g4cmp/producePhonons 0.01
+/g4cmp/producePhonons 1
 
 # Retain charge-carrier production if the recoil creates any
 /g4cmp/produceCharges 1
@@ -42,13 +41,13 @@
 # !!! Phonon transport !!!
 
 # Maximum allowed number of boundary reflections per phonon track
-/g4cmp/phononBounces 150
+/g4cmp/phononBounces 10000
 
 # Aluminum gap in the detector model: Delta_Al = 176 micro-eV
 # Approximate pair-breaking threshold: 2 Delta_Al = 352 micro-eV = 0.000352 eV
 
-# Phonons below this energy cannot directly break Al Cooper pairs
-/g4cmp/minEPhonons 0.00035 eV
+# Phonons below this energy cannot directly break Al Cooper pairs, E = 0.00035
+/g4cmp/minEPhonons 0.0000035 eV
 
 
 # !!! Construct the detector and physics processes !!!
@@ -65,13 +64,16 @@
 # Every boundary step, first/final step, downconversion, and pair-breaking step is saved
 /tesseract/output/phononStepStride 1
 
-# Save every Nth routine QP diffusion step
-
 # Every boundary step, first/final step, pair-breaking-related step, trapping, recombination, and QP phonon-radiation step is saved regardless 
 /tesseract/output/qpStepStride 1
+
+# Option to set seed
+/random/setSeeds 356 21
+
+/tesseract/source/randomize true
 
 
 # !!! Run !!!
 
 /run/printProgress 1
-/run/beamOn 10
+/run/beamOn 50

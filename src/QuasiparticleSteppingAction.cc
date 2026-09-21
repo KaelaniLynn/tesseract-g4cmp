@@ -3,16 +3,17 @@
  * License version 3 or later. See G4CMP/LICENSE for the full license. *
 \***********************************************************************/
 
-// Basic user stepping action for the TESSERACT single-QET simulation
+// Basic user stepping action for the TESSERACT two-channel simulation
 
 // Output strategy:
 //   Event-summary quantities are accumulated for every simulated step
 //   Important physics steps are always written to TrackSteps
 //   Routine bulk phonon and QP steps are periodically sampled (can be set)
-//   Every geometry-boundary step is retained for interface studies
+//   Geometry-boundary steps are written only if writeBoundarySteps is set
 //   First and final steps are retained for track reconstruction
 
 #include "QuasiparticleSteppingAction.hh"
+#include "TESSERACTDetectorParameters.hh"
 #include "TESSERACTEventAction.hh"
 
 #include "G4CMPTrackUtils.hh"
@@ -34,6 +35,8 @@
 #include <iomanip>
 #include <string>
 
+using namespace TESSERACTDetectorParameters;
+
 
 // Constructor
 
@@ -50,6 +53,10 @@ QuasiparticleSteppingAction::
       fQPStepStride(100),
 
       // NOTE: both can be changed in the macro -> concerns about output data
+
+      // boundary steps dominate output volume, since a phonon can reflect
+      // many hundreds of times before it is absorbed or downconverts
+      fWriteBoundarySteps(false),
 
       fMessenger(nullptr) {
 
@@ -101,6 +108,8 @@ QuasiparticleSteppingAction::
       << "process,"
       << "pre_volume,"
       << "post_volume,"
+      << "pre_channel,"
+      << "post_channel,"
       << "track_status\n";
 
   // flush the header once so it appears immediately
@@ -139,7 +148,7 @@ QuasiparticleSteppingAction::
   //   1   -> write every routine phonon step
   //   10  -> write every 10th routine phonon step and so on...
 
-  // important and boundary steps are written regardless
+  // important steps are written regardless
   auto& phononStrideCommand =
       fMessenger->DeclareProperty(
           "phononStepStride",
@@ -156,7 +165,7 @@ QuasiparticleSteppingAction::
 
   // set how often routine QP diffusion steps are written
 
-  // important QP processes, boundary steps, and final steps are written regardless 
+  // important QP processes and final steps are written regardless
   auto& qpStrideCommand =
       fMessenger->DeclareProperty(
           "qpStepStride",
@@ -168,6 +177,26 @@ QuasiparticleSteppingAction::
       false);
 
   qpStrideCommand.SetStates(
+      G4State_Idle);
+
+
+  // optionally retain every geometry-boundary step
+
+  // needed for reflection, transmission, and surface-loss studies
+  // a phonon reflecting a few hundred times writes a few hundred rows,
+  // which multiplies output size by roughly two orders of magnitude
+  auto& writeBoundaryStepsCommand =
+      fMessenger->DeclareProperty(
+          "writeBoundarySteps",
+          fWriteBoundarySteps,
+          "Write every geometry-boundary step to "
+          "TESSERACTTrackSteps.csv (very large output)");
+
+  writeBoundaryStepsCommand.SetParameterName(
+      "write",
+      false);
+
+  writeBoundaryStepsCommand.SetStates(
       G4State_Idle);
 }
 
@@ -256,20 +285,50 @@ void QuasiparticleSteppingAction::
 
   // Detector-relevant boundary crossings
 
-  // a phonon moves from the silicon substrate into any of the aluminum fin/contact volumes
+  // reset the previous-volume memory whenever a new track starts
+  // Geant4 finishes one track before beginning the next, so a single slot is enough
+  if (track->GetTrackID() != fLastTrackID
+      || track->GetCurrentStepNumber() == 1) {
+    fLastTrackID = track->GetTrackID();
+    fLastVolumeName = preVolumeName;
+  }
+
+  const G4bool nowInAluminum =
+      preVolumeName.find("Aluminum") != std::string::npos;
+
+  const G4bool wasInAluminum =
+      fLastVolumeName.find("Aluminum") != std::string::npos;
+
+  const G4int currentAluminumChannel =
+      ChannelFromVolumeName(preVolumeName);
+
+  const G4int previousAluminumChannel =
+      ChannelFromVolumeName(fLastVolumeName);
+
+  // a reflection leaves preVolumeName unchanged, so neither of these fires
   const G4bool phononEntersAluminum =
-      preVolume != postVolume
-      && isPhonon
-      && preVolumeName == "SiliconSubstrate"
-      && postVolumeName.find("Aluminum")
-         != std::string::npos;
+      isPhonon && nowInAluminum && !wasInAluminum;
+
+  const G4bool phononLeavesAluminum =
+      isPhonon && wasInAluminum && !nowInAluminum;
+
+  fLastVolumeName = preVolumeName;
 
 
   // a Bogoliubov QP moves from aluminum into the tungsten TES
   const G4bool qpEntersTungsten =
       preVolume != postVolume
       && isQuasiparticle
-      && postVolumeName == "TungstenTES";
+      && postVolumeName.find("TungstenTES") != std::string::npos;
+
+  G4int tungstenChannel = invalidChannel;
+  if (qpEntersTungsten && postVolume) {
+    tungstenChannel =
+        ChannelFromTESCopyNumber(postVolume->GetCopyNo());
+    if (tungstenChannel == invalidChannel) {
+      tungstenChannel = ChannelFromVolumeName(postVolumeName);
+    }
+  }
 
 
   // Exact event-summary bookkeeping
@@ -288,8 +347,8 @@ void QuasiparticleSteppingAction::
 
   if (fEventAction) {
 
-    // Count every simulated step by particle and limiting process.
-    // This is independent of the optional detailed TrackSteps CSV.
+    // count every simulated step by particle and limiting process
+    // this is independent of the optional detailed TrackSteps CSV
     fEventAction->CountStep(
         particleName,
         processName);
@@ -302,12 +361,16 @@ void QuasiparticleSteppingAction::
         weight * step->GetTotalEnergyDeposit());
 
 
-    // EventAction uses track IDs to count only the first qualifying Si-to-Al crossing for each phonon track
+    // signed flux: energy carried in on entry, carried back out on exit
+    // the running sum is the energy actually retained by the film
     if (phononEntersAluminum) {
-      fEventAction
-          ->AddPhononEnergyEnteringAluminum(
-              track->GetTrackID(),
-              weightedEnergy);
+      fEventAction->AddPhononFluxIntoAluminum(
+          +weightedEnergy,
+          currentAluminumChannel);
+    } else if (phononLeavesAluminum) {
+      fEventAction->AddPhononFluxIntoAluminum(
+          -weightedEnergy,
+          previousAluminumChannel);
     }
 
 
@@ -316,7 +379,8 @@ void QuasiparticleSteppingAction::
       fEventAction
           ->AddQuasiparticleEnergyEnteringTungsten(
               track->GetTrackID(),
-              weightedEnergy);
+              weightedEnergy,
+              tungstenChannel);
     }
 
 
@@ -324,7 +388,8 @@ void QuasiparticleSteppingAction::
     if (processName == "scPairBreaking") {
       fEventAction->AddPairBreakingEnergy(
           track->GetTrackID(),
-          weightedEnergy);
+          weightedEnergy,
+          currentAluminumChannel);
     }
   }
 
@@ -353,7 +418,7 @@ void QuasiparticleSteppingAction::
       trackStatus != fAlive;
 
 
-  // Preserve every geometry-boundary step
+  // Optionally preserve every geometry-boundary step
 
   // These are the steps needed to study:
   //   reflection
@@ -363,6 +428,11 @@ void QuasiparticleSteppingAction::
   //   Si-Al interactions
   //   Al-W interactions
   //   Al-vacuum interactions
+
+  // They are only written when writeBoundarySteps is enabled.  The
+  // cumulative reflection count is stored in the track info object and is
+  // reported on the always-written final step, so suppressing these rows
+  // does not affect bounce counting or event-summary bookkeeping.
   const G4bool isBoundaryStep =
       postStepPoint->GetStepStatus()
       == fGeomBoundary;
@@ -397,7 +467,7 @@ void QuasiparticleSteppingAction::
   const G4bool shouldWriteStep =
       isFirstStep
       || isFinalStep
-      || isBoundaryStep
+      || (isBoundaryStep && fWriteBoundarySteps)
       || phononEntersAluminum
       || qpEntersTungsten
       || isImportantProcess
@@ -521,7 +591,7 @@ void QuasiparticleSteppingAction::
 
 
   // cumulative reflection count
-  
+
   // ReflectionCount() is cumulative for each track
   // bc the final step is always saved, the maximum recorded value gives the exact number of reflections for that track, even when routine transport steps are sampled
 
@@ -559,6 +629,23 @@ void QuasiparticleSteppingAction::
           ? postSP->GetPhysicalVolume()
                 ->GetName()
           : "OutsideWorld";
+
+  const G4int preStepChannel =
+      ChannelFromVolumeName(preStepVolume);
+
+  G4int postStepChannel =
+      ChannelFromVolumeName(postStepVolume);
+
+  // TES copy numbers provide an unambiguous channel even if a downstream
+  // geometry version changes the physical-volume naming convention.
+  if (postSP->GetPhysicalVolume()
+      && postStepVolume.find("TungstenTES") != std::string::npos) {
+    const G4int copyNumberChannel = ChannelFromTESCopyNumber(
+        postSP->GetPhysicalVolume()->GetCopyNo());
+    if (copyNumberChannel != invalidChannel) {
+      postStepChannel = copyNumberChannel;
+    }
+  }
 
 
   // write the CSV row
@@ -602,6 +689,8 @@ void QuasiparticleSteppingAction::
       << stepProcess << ','
       << preStepVolume << ','
       << postStepVolume << ','
+      << ChannelLabel(preStepChannel) << ','
+      << ChannelLabel(postStepChannel) << ','
       << track->GetTrackStatus()
       << '\n';
 }

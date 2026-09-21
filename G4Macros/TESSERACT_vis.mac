@@ -1,26 +1,21 @@
-# TESSERACT single-QET geometry VRML export
+# TESSERACT two-channel geometry VRML export
 
 /control/verbose 1
 /run/verbose 1
 /run/initialize
 
-# Write the visualization to a VRML file.
 /vis/open VRML2FILE
-
 /vis/viewer/set/autoRefresh false
 /vis/viewer/set/background white
 /vis/viewer/set/style surface
-/vis/viewer/set/auxiliaryEdge true
-/vis/viewer/set/lineSegmentsPerCircle 100
+/vis/viewer/set/auxiliaryEdge false
+/vis/viewer/set/lineSegmentsPerCircle 24
 
 /vis/drawVolume
-
-# Initial viewpoint stored in the VRML scene.
 /vis/viewer/set/viewpointThetaPhi 10 0
 /vis/viewer/set/upVector 0 1 0
 /vis/viewer/zoom 14
 
-/vis/viewer/refresh
-
-# Close and write the VRML file.
+/control/echo BEGIN_VRML_EXPORT
 /vis/viewer/flush
+/control/echo VRML_EXPORT_FINISHED

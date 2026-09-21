@@ -1,0 +1,71 @@
+# 3 eV nuclear recoils at (0,0,z), z scanned through the die
+/control/verbose 0
+/run/verbose 0
+/event/verbose 0
+/tracking/verbose 0
+
+/tesseract/det/geometry full
+
+/g4cmp/producePhonons 1
+/g4cmp/produceCharges 1
+/g4cmp/minParticles 1
+/g4cmp/NIELPartition Lindhard
+/g4cmp/temperature 0.05 K
+/g4cmp/phononBounces 10000
+
+# 2*Delta_Al: sub-gap phonons cannot break pairs and only cost CPU.
+# This is the single biggest speedup versus the 3.5e-6 eV you used before.
+/g4cmp/minEPhonons 0.000352 eV
+
+/run/initialize
+
+/tesseract/output/writeTrackSteps true
+/tesseract/output/phononStepStride 1000
+/tesseract/output/qpStepStride 1000
+
+# Check the mode name with /control/manual /tesseract/source if this errors
+/tesseract/source/mode recoil
+/tesseract/source/energy 3.0 eV
+/tesseract/source/randomize false
+/run/printProgress 5
+
+# Substrate spans z = -500 to +500 um; QET fins are on the +500 face.
+/random/setSeeds 1101 11
+/tesseract/source/position 0 0 -499 um
+/run/beamOn 25
+
+/random/setSeeds 1102 12
+/tesseract/source/position 0 0 -450 um
+/run/beamOn 25
+
+/random/setSeeds 1103 13
+/tesseract/source/position 0 0 -350 um
+/run/beamOn 25
+
+/random/setSeeds 1104 14
+/tesseract/source/position 0 0 -200 um
+/run/beamOn 25
+
+/random/setSeeds 1105 15
+/tesseract/source/position 0 0 0 um
+/run/beamOn 25
+
+/random/setSeeds 1106 16
+/tesseract/source/position 0 0 200 um
+/run/beamOn 25
+
+/random/setSeeds 1107 17
+/tesseract/source/position 0 0 350 um
+/run/beamOn 25
+
+/random/setSeeds 1108 18
+/tesseract/source/position 0 0 450 um
+/run/beamOn 25
+
+/random/setSeeds 1109 19
+/tesseract/source/position 0 0 490 um
+/run/beamOn 25
+
+/random/setSeeds 1110 20
+/tesseract/source/position 0 0 499 um
+/run/beamOn 25
