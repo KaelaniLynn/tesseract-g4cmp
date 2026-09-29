@@ -1,0 +1,35 @@
+# TESSERACT 3 eV Si nuclear recoil, grid template (fixed source position)
+# probscan.sh / rerun_grid.sh rewrite the position and beamOn lines per point.
+
+/control/verbose 0
+/run/verbose 0
+/event/verbose 0
+/tracking/verbose 0
+/g4cmp/verbose 0
+
+/g4cmp/producePhonons 1
+/g4cmp/produceCharges 1
+/g4cmp/minParticles 1
+/g4cmp/NIELPartition Lindhard
+/g4cmp/temperature 0.05 K
+
+# Sub-gap phonons have no sink except W; this limit sets direct W.
+/g4cmp/phononBounces 10000
+
+# ~2 Delta_W. Do NOT raise to 2 Delta_Al (0.352 meV).
+/g4cmp/minEPhonons 0.000023 eV
+
+/run/initialize
+
+/tesseract/output/writeTrackSteps true
+/tesseract/output/writeBoundarySteps false
+/tesseract/output/phononStepStride 1000
+/tesseract/output/qpStepStride 1
+
+/random/setSeeds 356 21
+
+/tesseract/source/randomize false
+/tesseract/source/position 0 0 0 um
+
+/run/printProgress 10
+/run/beamOn 10
