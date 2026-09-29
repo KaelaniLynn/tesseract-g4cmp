@@ -4,6 +4,8 @@
 #include "G4ParticleDefinition.hh"
 #include "G4PrimaryParticle.hh"
 #include "G4PrimaryVertex.hh"
+#include "G4Run.hh"
+#include "G4RunManager.hh"
 #include "G4SystemOfUnits.hh"
 #include "G4ThreeVector.hh"
 
@@ -22,6 +24,9 @@ TESSERACTEventAction::TESSERACTEventAction()
       fPhononToAluminumCrossings(0),
       fQuasiparticleToTungstenCrossings(0),
       fPairBreakingInteractions(0),
+      fKaplanAbsorbedEnergy(0.0),
+      fKaplanQPEnergy(0.0),
+      fKaplanAbsorptions(0),
       fPhononTracks(0),
       fQuasiparticleTracks(0),
       fElectronTracks(0),
@@ -98,7 +103,26 @@ TESSERACTEventAction::TESSERACTEventAction()
       << "left_qp_to_tungsten_crossings,"
       << "right_qp_to_tungsten_crossings,"
       << "left_pair_breaking_interactions,"
-      << "right_pair_breaking_interactions\n";
+      << "right_pair_breaking_interactions,"
+      // Kaplan film model (Part 1).  Appended so existing column positions
+      // are unchanged.
+      //   kaplan_absorbed_phonon_energy_eV : gross phonon energy handed to the
+      //     film.  Can exceed the recoil energy, because re-emitted phonons
+      //     are absorbed again elsewhere.  Diagnostic only.
+      //   kaplan_qp_energy_eV : post-relaxation QP energy.  Each bit of energy
+      //     is counted once.  This is the quantity weighted by P(x,y).
+      << "kaplan_absorbed_phonon_energy_eV,"
+      << "kaplan_qp_energy_eV,"
+      << "kaplan_qp_fraction_of_recoil,"
+      << "kaplan_absorptions,"
+      << "left_kaplan_absorbed_phonon_energy_eV,"
+      << "right_kaplan_absorbed_phonon_energy_eV,"
+      << "left_kaplan_qp_energy_eV,"
+      << "right_kaplan_qp_energy_eV,"
+      << "left_kaplan_qp_fraction_of_recoil,"
+      << "right_kaplan_qp_fraction_of_recoil,"
+      << "left_kaplan_absorptions,"
+      << "right_kaplan_absorptions\n";
 
   fOutputFile.flush();
 
@@ -125,11 +149,36 @@ TESSERACTEventAction::TESSERACTEventAction()
   fQPCreationFile.precision(9);
 
   fQPCreationFile.flush();
+
+  // One row per Kaplan absorption (Part 1).  This is the input to the P(x,y)
+  // weighting:  eta = sum(weighted_qp_eV * P(x_local, y_local)) / E_recoil.
+  // Positions are global; convert to fin-local coordinates in analysis.
+  fKaplanHitsFile.open(
+      "TESSERACTKaplanHits.csv",
+      std::ios::trunc);
+
+  fKaplanHitsFile
+      << "run_id,"
+      << "event_id,"
+      << "track_id,"
+      << "channel,"
+      << "x_um,"
+      << "y_um,"
+      << "z_um,"
+      << "t_ns,"
+      << "weight,"
+      << "weighted_absorbed_phonon_eV,"
+      << "weighted_qp_eV\n";
+
+  fKaplanHitsFile.precision(10);
+
+  fKaplanHitsFile.flush();
 }
 
 TESSERACTEventAction::~TESSERACTEventAction() {
   fOutputFile.close();
   fQPCreationFile.close();
+  fKaplanHitsFile.close();
 }
 
 void TESSERACTEventAction::Reset() {
@@ -146,14 +195,21 @@ void TESSERACTEventAction::Reset() {
   fQuasiparticleToTungstenCrossings = 0;
   fPairBreakingInteractions = 0;
 
+  fKaplanAbsorbedEnergy = 0.0;
+  fKaplanQPEnergy = 0.0;
+  fKaplanAbsorptions = 0;
+
   fAluminumEdepByChannel.fill(0.0);
   fTungstenEdepByChannel.fill(0.0);
   fPhononEnergyEnteringAluminumByChannel.fill(0.0);
   fQuasiparticleEnergyEnteringTungstenByChannel.fill(0.0);
   fPairBreakingEnergyByChannel.fill(0.0);
+  fKaplanAbsorbedEnergyByChannel.fill(0.0);
+  fKaplanQPEnergyByChannel.fill(0.0);
   fPhononToAluminumCrossingsByChannel.fill(0);
   fQuasiparticleToTungstenCrossingsByChannel.fill(0);
   fPairBreakingInteractionsByChannel.fill(0);
+  fKaplanAbsorptionsByChannel.fill(0);
 
   fPhononTracks = 0;
   fQuasiparticleTracks = 0;
@@ -178,6 +234,7 @@ void TESSERACTEventAction::Reset() {
   fPairBreakingPhonons.clear();
 
   fQPCreations.clear();
+  fKaplanHits.clear();
 }
 
 void TESSERACTEventAction::BeginOfEventAction(
@@ -222,7 +279,7 @@ void TESSERACTEventAction::EndOfEventAction(
     }
   }
 
-  // Every primary shares one vertex, so the first one carries the recoil position 
+  // Every primary shares one vertex, so the first one carries the recoil position
   // Recorded per event so that a randomized source can be correlated against collection efficiency in analysis
   G4ThreeVector recoilPosition(0.0, 0.0, 0.0);
 
@@ -241,17 +298,22 @@ void TESSERACTEventAction::EndOfEventAction(
   }
 
   G4double recoilToTungstenEfficiency = 0.0;
+  G4double kaplanQPFraction = 0.0;
 
   if (initialEnergy > 0.0) {
     recoilToTungstenEfficiency =
         fQuasiparticleEnergyEnteringTungsten
         / initialEnergy;
+    kaplanQPFraction =
+        fKaplanQPEnergy / initialEnergy;
   }
 
   std::array<G4double, numberOfChannels>
       finToTungstenEfficiencyByChannel{};
   std::array<G4double, numberOfChannels>
       recoilToTungstenEfficiencyByChannel{};
+  std::array<G4double, numberOfChannels>
+      kaplanQPFractionByChannel{};
 
   for (G4int channel = 0; channel < numberOfChannels; ++channel) {
     if (fPhononEnergyEnteringAluminumByChannel[channel] > 0.0) {
@@ -262,6 +324,9 @@ void TESSERACTEventAction::EndOfEventAction(
     if (initialEnergy > 0.0) {
       recoilToTungstenEfficiencyByChannel[channel] =
           fQuasiparticleEnergyEnteringTungstenByChannel[channel]
+          / initialEnergy;
+      kaplanQPFractionByChannel[channel] =
+          fKaplanQPEnergyByChannel[channel]
           / initialEnergy;
     }
   }
@@ -321,7 +386,19 @@ void TESSERACTEventAction::EndOfEventAction(
       << fQuasiparticleToTungstenCrossingsByChannel[leftChannel] << ','
       << fQuasiparticleToTungstenCrossingsByChannel[rightChannel] << ','
       << fPairBreakingInteractionsByChannel[leftChannel] << ','
-      << fPairBreakingInteractionsByChannel[rightChannel] << '\n';
+      << fPairBreakingInteractionsByChannel[rightChannel] << ','
+      << fKaplanAbsorbedEnergy / eV << ','
+      << fKaplanQPEnergy / eV << ','
+      << kaplanQPFraction << ','
+      << fKaplanAbsorptions << ','
+      << fKaplanAbsorbedEnergyByChannel[leftChannel] / eV << ','
+      << fKaplanAbsorbedEnergyByChannel[rightChannel] / eV << ','
+      << fKaplanQPEnergyByChannel[leftChannel] / eV << ','
+      << fKaplanQPEnergyByChannel[rightChannel] / eV << ','
+      << kaplanQPFractionByChannel[leftChannel] << ','
+      << kaplanQPFractionByChannel[rightChannel] << ','
+      << fKaplanAbsorptionsByChannel[leftChannel] << ','
+      << fKaplanAbsorptionsByChannel[rightChannel] << '\n';
 
   // Row count here must equal quasiparticle_tracks for the same event; if it
   // does not, RecordQPCreation and CountTrack have diverged at the call site.
@@ -338,10 +415,33 @@ void TESSERACTEventAction::EndOfEventAction(
         << qp.processName << '\n';
   }
 
+  // Row count here must equal kaplan_absorptions for the same event.
+  // run_id is included because event IDs restart at 0 on every /run/beamOn.
+  const G4Run* currentRun =
+      G4RunManager::GetRunManager()->GetCurrentRun();
+  const G4int runID =
+      currentRun ? currentRun->GetRunID() : -1;
+
+  for (const auto& hit : fKaplanHits) {
+    fKaplanHitsFile
+        << runID << ','
+        << event->GetEventID() << ','
+        << hit.trackID << ','
+        << ChannelLabel(hit.channel) << ','
+        << hit.x_um << ','
+        << hit.y_um << ','
+        << hit.z_um << ','
+        << hit.t_ns << ','
+        << hit.weight << ','
+        << hit.absorbed_eV << ','
+        << hit.qp_eV << '\n';
+  }
+
   // avoid forcing a disk write after every event
   if ((event->GetEventID() + 1) % 1000 == 0) {
     fOutputFile.flush();
     fQPCreationFile.flush();
+    fKaplanHitsFile.flush();
   }
 }
 
@@ -415,6 +515,39 @@ void TESSERACTEventAction::AddPairBreakingEnergy(
       ++fPairBreakingInteractionsByChannel[channel];
     }
   }
+}
+
+void TESSERACTEventAction::AddKaplanAbsorption(
+    G4int trackID,
+    G4double weight,
+    G4double weightedAbsorbedEnergy,
+    G4double weightedQPEnergy,
+    G4int channel,
+    const G4ThreeVector& position,
+    G4double globalTime) {
+  // An absorbed phonon is killed, so each track ID can reach this at most
+  // once; no de-duplication set is needed.
+  fKaplanAbsorbedEnergy += weightedAbsorbedEnergy;
+  fKaplanQPEnergy += weightedQPEnergy;
+  ++fKaplanAbsorptions;
+
+  // Single mode reports invalidChannel by design; totals still accumulate.
+  if (channel != invalidChannel) {
+    fKaplanAbsorbedEnergyByChannel[channel] += weightedAbsorbedEnergy;
+    fKaplanQPEnergyByChannel[channel] += weightedQPEnergy;
+    ++fKaplanAbsorptionsByChannel[channel];
+  }
+
+  fKaplanHits.push_back(
+      KaplanHit{trackID,
+                channel,
+                position.x() / um,
+                position.y() / um,
+                position.z() / um,
+                globalTime / ns,
+                weight,
+                weightedAbsorbedEnergy / eV,
+                weightedQPEnergy / eV});
 }
 
 void TESSERACTEventAction::CountTrack(

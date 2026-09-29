@@ -47,7 +47,7 @@
 # Approximate pair-breaking threshold: 2 Delta_Al = 352 micro-eV = 0.000352 eV
 
 # Phonons below this energy cannot directly break Al Cooper pairs, E = 0.00035
-/g4cmp/minEPhonons 0.0000035 eV
+/g4cmp/minEPhonons 0.00035 eV
 
 
 # !!! Construct the detector and physics processes !!!
@@ -58,6 +58,7 @@
 
 # Enable the detailed track file
 /tesseract/output/writeTrackSteps true
+/tesseract/output/writeBoundarySteps false
 
 # Save every Nth routine phonon step
 

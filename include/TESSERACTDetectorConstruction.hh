@@ -31,6 +31,7 @@ class TESSERACTDetectorConstruction : public G4VUserDetectorConstruction {
   G4CMPSurfaceProperty* fAlWInterface;
   G4CMPSurfaceProperty* fAlAlInterface;
   G4CMPSurfaceProperty* fAlVacInterface;
+  G4CMPSurfaceProperty* fSiVacSideInterface;  // diced side walls
 
   G4bool fConstructed;
 };

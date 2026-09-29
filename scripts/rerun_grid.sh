@@ -4,7 +4,7 @@ set -e
 TAG=${1:-v2}; EVENTS=${2:-50}; JOBS=5
 XLIST="0 1000 2000 3000 4000 4750"
 YLIST="0 1000 2000 3000 4000 4750"
-ZLIST="-499 -480 -450 -400 -200 0 200 400 450 480 499"
+ZLIST="-499 -400 -200 0 200 400 499"
 NPTS=$(( $(echo $XLIST|wc -w) * $(echo $YLIST|wc -w) * $(echo $ZLIST|wc -w) ))
 
 SRC=~/tesseract-g4cmp

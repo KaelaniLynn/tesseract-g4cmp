@@ -15,9 +15,11 @@
 #include "QuasiparticleSteppingAction.hh"
 #include "TESSERACTDetectorParameters.hh"
 #include "TESSERACTEventAction.hh"
+#include "TESSERACTFilmModel.hh"  // KAPLAN: shared film-model switch
 
 #include "G4CMPTrackUtils.hh"
 #include "G4CMPVTrackInfo.hh"
+#include "G4Event.hh"             // KAPLAN
 #include "G4GenericMessenger.hh"
 #include "G4Run.hh"
 #include "G4RunManager.hh"
@@ -25,17 +27,112 @@
 #include "G4StepPoint.hh"
 #include "G4StepStatus.hh"
 #include "G4SystemOfUnits.hh"
+#include "G4Threading.hh"         // KAPLAN
 #include "G4ThreeVector.hh"
 #include "G4Track.hh"
 #include "G4VPhysicalVolume.hh"
 #include "G4VProcess.hh"
 #include "globals.hh"
 
+#include <algorithm>
+#include <cctype>
+#include <cstdlib>
 #include <fstream>
 #include <iomanip>
+#include <limits>                 // KAPLAN
 #include <string>
 
 using namespace TESSERACTDetectorParameters;
+
+namespace {
+
+// KAPLAN: the local KaplanFilmModelSelected() parser was removed.  The mode is
+// now read from TESSERACT::SelectedFilmModel() (TESSERACTFilmModel.hh), the
+// same function the detector construction uses, so the geometry and the
+// stepping action can never disagree about which film model is active.
+
+
+// KAPLAN: validation output for the Kaplan film model.
+//
+// One row per Kaplan absorption, written to TESSERACTKaplanDiagnostics.csv
+// (sequential) or TESSERACTKaplanDiagnostics_t<N>.csv (MT worker N).  Records
+// both deposit fields so the first debug run shows which one the installed
+// G4CMPPhononElectrode fills, the phonons re-emitted by the cascade and their
+// weights (should equal the parent weight), and an energy balance that should
+// be ~0 with subgapAbsorption = 0.
+std::ofstream& KaplanDiagnosticsStream() {
+  thread_local std::ofstream stream;
+  thread_local G4bool opened = false;
+  if (!opened) {
+    opened = true;
+    std::string fileName = "TESSERACTKaplanDiagnostics";
+    const G4int threadID = G4Threading::G4GetThreadId();
+    if (threadID >= 0) fileName += "_t" + std::to_string(threadID);
+    fileName += ".csv";
+    stream.open(fileName, std::ios::out | std::ios::trunc);
+    stream << std::setprecision(12);
+    stream << "run_id,event_id,track_id,x_um,y_um,z_um,t_ns,weight,"
+              "absorbed_eV,edep_total_eV,edep_niel_eV,qp_eV,"
+              "reemitted_eV,n_reemitted,"
+              "reemitted_weight_min,reemitted_weight_max,balance_eV\n";
+  }
+  return stream;
+}
+
+void WriteKaplanDiagnostics(
+    const G4Step* step,
+    G4double weight,
+    G4double qpEnergy) {
+  const G4StepPoint* pre = step->GetPreStepPoint();
+  const G4StepPoint* post = step->GetPostStepPoint();
+  const G4Track* track = step->GetTrack();
+
+  const G4double absorbed = pre->GetKineticEnergy();
+
+  // Phonons re-emitted by the Kaplan cascade are secondaries of this step.
+  G4double reemitted = 0.0;
+  G4int nReemitted = 0;
+  G4double wMin = std::numeric_limits<G4double>::max();
+  G4double wMax = 0.0;
+  if (const auto* secondaries = step->GetSecondaryInCurrentStep()) {
+    for (const G4Track* secondary : *secondaries) {
+      reemitted += secondary->GetKineticEnergy();
+      wMin = std::min(wMin, secondary->GetWeight());
+      wMax = std::max(wMax, secondary->GetWeight());
+      ++nReemitted;
+    }
+  }
+  if (nReemitted == 0) {
+    wMin = 0.0;
+    wMax = 0.0;
+  }
+
+  const G4RunManager* runManager = G4RunManager::GetRunManager();
+  const G4Run* run = runManager->GetCurrentRun();
+  const G4Event* event = runManager->GetCurrentEvent();
+  const G4ThreeVector& position = post->GetPosition();
+
+  KaplanDiagnosticsStream()
+      << (run ? run->GetRunID() : -1) << ','
+      << (event ? event->GetEventID() : -1) << ','
+      << track->GetTrackID() << ','
+      << position.x() / um << ','
+      << position.y() / um << ','
+      << position.z() / um << ','
+      << post->GetGlobalTime() / ns << ','
+      << weight << ','
+      << absorbed / eV << ','
+      << step->GetTotalEnergyDeposit() / eV << ','
+      << step->GetNonIonizingEnergyDeposit() / eV << ','
+      << qpEnergy / eV << ','
+      << reemitted / eV << ','
+      << nReemitted << ','
+      << wMin << ','
+      << wMax << ','
+      << (absorbed - qpEnergy - reemitted) / eV << '\n';
+}
+
+}  // namespace
 
 
 // Constructor
@@ -127,6 +224,7 @@ QuasiparticleSteppingAction::
   // completely enable or disable TrackSteps output
 
   // false still preserves TESSERACTEventSummary.csv because that file is handled by TESSERACTEventAction
+  // KAPLAN: false also suppresses TESSERACTKaplanDiagnostics.csv
   auto& writeTrackStepsCommand =
       fMessenger->DeclareProperty(
           "writeTrackSteps",
@@ -219,6 +317,10 @@ void QuasiparticleSteppingAction::
     UserSteppingAction(
         const G4Step* step) {
 
+  // KAPLAN: shared selector; parsed once per process, cannot change mid-job.
+  const G4bool kaplanMode =
+      TESSERACT::SelectedFilmModel() == TESSERACT::FilmModel::Kaplan;
+
   const G4Track* track =
       step->GetTrack();
 
@@ -306,6 +408,9 @@ void QuasiparticleSteppingAction::
       ChannelFromVolumeName(fLastVolumeName);
 
   // a reflection leaves preVolumeName unchanged, so neither of these fires
+  // (in Kaplan mode phonons never enter the Al, so these never fire either;
+  // the Kaplan absorption step has a silicon pre-step volume, so it cannot
+  // trigger phononEntersAluminum)
   const G4bool phononEntersAluminum =
       isPhonon && nowInAluminum && !wasInAluminum;
 
@@ -328,6 +433,37 @@ void QuasiparticleSteppingAction::
     if (tungstenChannel == invalidChannel) {
       tungstenChannel = ChannelFromVolumeName(postVolumeName);
     }
+  }
+
+
+  // Kaplan absorption at the Si/Al surface (Part 1 only)
+
+  // The phonon's step ends on the silicon side of an Al boundary and the
+  // electrode kills it.  A reflection also ends on that boundary with an Al
+  // post-step volume, but the track stays alive, so fStopAndKill separates
+  // the two.  At this boundary the deposit on the step is Kaplan's
+  // post-relaxation QP energy (absorberEff = 1).
+  const G4bool kaplanAbsorption =
+      kaplanMode
+      && isPhonon
+      && preVolumeName.find("Silicon") != std::string::npos
+      && postStepPoint->GetStepStatus() == fGeomBoundary
+      && postVolumeName.find("Aluminum") != std::string::npos
+      && track->GetTrackStatus() == fStopAndKill;
+
+  // Depending on the G4CMP version the electrode fills the non-ionizing
+  // deposit, the total deposit, or both (total includes NIEL).  Take one,
+  // never the sum.
+  G4double kaplanQPEnergy = 0.0;
+  if (kaplanAbsorption) {
+    const G4double niel = step->GetNonIonizingEnergyDeposit();
+    kaplanQPEnergy =
+        niel > 0.0 ? niel : step->GetTotalEnergyDeposit();
+  }
+
+  // KAPLAN: per-absorption validation row (debug runs only).
+  if (kaplanAbsorption && fWriteTrackSteps) {
+    WriteKaplanDiagnostics(step, weight, kaplanQPEnergy);
   }
 
 
@@ -356,9 +492,27 @@ void QuasiparticleSteppingAction::
     // standard Geant4 deposited energy
 
     // G4CMP phonon/QP processes frequently report zero ordinary deposited energy because energy is transferred through track creation and conversion instead
-    fEventAction->AddEnergyDeposit(
-        preVolumeName,
-        weight * step->GetTotalEnergyDeposit());
+    // Kaplan deposits sit on a silicon-side step; they are recorded separately
+    // below and kept out of edep_silicon so the two are never mixed.
+    if (!kaplanAbsorption) {
+      fEventAction->AddEnergyDeposit(
+          preVolumeName,
+          weight * step->GetTotalEnergyDeposit());
+    }
+
+
+    // Kaplan: gross phonon energy absorbed and post-relaxation QP energy,
+    // with the absorption position needed for the P(x,y) weighting
+    if (kaplanAbsorption) {
+      fEventAction->AddKaplanAbsorption(
+          track->GetTrackID(),
+          weight,
+          weightedEnergy,
+          weight * kaplanQPEnergy,
+          ChannelFromVolumeName(postVolumeName),
+          postStepPoint->GetPosition(),
+          postStepPoint->GetGlobalTime());
+    }
 
 
     // signed flux: energy carried in on entry, carried back out on exit
@@ -402,41 +556,18 @@ void QuasiparticleSteppingAction::
   const G4TrackStatus trackStatus =
       track->GetTrackStatus();
 
-
   // always retain the first point of every trajectory
   const G4bool isFirstStep =
       stepNumber == 1;
 
-
-  // Aaways retain the final or otherwise non-active point
-
-  // This is important for:
-  //   determining the final reflection count
-  //   checking that a track completed
-  //   detecting partial or aborted events
+  // always retain the final or otherwise non-active point
   const G4bool isFinalStep =
       trackStatus != fAlive;
 
-
-  // Optionally preserve every geometry-boundary step
-
-  // These are the steps needed to study:
-  //   reflection
-  //   transmission
-  //   surface losses
-  //   Si-vacuum interactions
-  //   Si-Al interactions
-  //   Al-W interactions
-  //   Al-vacuum interactions
-
-  // They are only written when writeBoundarySteps is enabled.  The
-  // cumulative reflection count is stored in the track info object and is
-  // reported on the always-written final step, so suppressing these rows
-  // does not affect bounce counting or event-summary bookkeeping.
+  // geometry-boundary steps are only written when writeBoundarySteps is enabled
   const G4bool isBoundaryStep =
       postStepPoint->GetStepStatus()
       == fGeomBoundary;
-
 
   // always retain processes that change the physical population or are especially relevant to QET response
   const G4bool isImportantProcess =
@@ -445,7 +576,6 @@ void QuasiparticleSteppingAction::
       || processName == "qpLocalTrapping"
       || processName == "qpRecombination"
       || processName == "phononDownconversion";
-
 
   // select the appropriate sampling stride
   G4int outputStride = 1;
@@ -456,12 +586,10 @@ void QuasiparticleSteppingAction::
     outputStride = fPhononStepStride;
   }
 
-
   // Stride <= 1 means "write every routine step"
   const G4bool isPeriodicSample =
       outputStride <= 1
       || stepNumber % outputStride == 0;
-
 
   // step is written if it is needed for track reconstruction, interface physics, QET response, or periodic path sampling
   const G4bool shouldWriteStep =
@@ -470,9 +598,9 @@ void QuasiparticleSteppingAction::
       || (isBoundaryStep && fWriteBoundarySteps)
       || phononEntersAluminum
       || qpEntersTungsten
+      || kaplanAbsorption
       || isImportantProcess
       || isPeriodicSample;
-
 
   if (
       fWriteTrackSteps

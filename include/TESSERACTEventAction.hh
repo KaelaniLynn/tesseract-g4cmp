@@ -40,6 +40,19 @@ class TESSERACTEventAction : public G4UserEventAction {
       G4double energy,
       G4int channel);
 
+  // Kaplan film model (Part 1).  One call per phonon absorbed at a Si/Al
+  // surface.  weightedAbsorbedEnergy is the gross phonon energy handed to the
+  // film; weightedQPEnergy is Kaplan's post-relaxation QP energy.  Position
+  // and time are those of the absorption point on the Si/Al interface.
+  void AddKaplanAbsorption(
+      G4int trackID,
+      G4double weight,
+      G4double weightedAbsorbedEnergy,
+      G4double weightedQPEnergy,
+      G4int channel,
+      const G4ThreeVector& position,
+      G4double globalTime);
+
   void CountTrack(const G4String& particleName);
 
   void CountStep(
@@ -71,10 +84,24 @@ class TESSERACTEventAction : public G4UserEventAction {
     G4String processName;
   };
 
+  struct KaplanHit {
+    G4int trackID;
+    G4int channel;
+    G4double x_um;
+    G4double y_um;
+    G4double z_um;
+    G4double t_ns;
+    G4double weight;
+    G4double absorbed_eV;
+    G4double qp_eV;
+  };
+
   std::ofstream fOutputFile;
   std::ofstream fQPCreationFile;
+  std::ofstream fKaplanHitsFile;
 
   std::vector<QPCreation> fQPCreations;
+  std::vector<KaplanHit> fKaplanHits;
 
   G4double fSiliconEdep;
   G4double fAluminumEdep;
@@ -89,6 +116,10 @@ class TESSERACTEventAction : public G4UserEventAction {
   G4int fQuasiparticleToTungstenCrossings;
   G4int fPairBreakingInteractions;
 
+  G4double fKaplanAbsorbedEnergy;
+  G4double fKaplanQPEnergy;
+  G4int fKaplanAbsorptions;
+
   std::array<G4double, TESSERACTDetectorParameters::numberOfChannels>
       fAluminumEdepByChannel{};
   std::array<G4double, TESSERACTDetectorParameters::numberOfChannels>
@@ -99,6 +130,10 @@ class TESSERACTEventAction : public G4UserEventAction {
       fQuasiparticleEnergyEnteringTungstenByChannel{};
   std::array<G4double, TESSERACTDetectorParameters::numberOfChannels>
       fPairBreakingEnergyByChannel{};
+  std::array<G4double, TESSERACTDetectorParameters::numberOfChannels>
+      fKaplanAbsorbedEnergyByChannel{};
+  std::array<G4double, TESSERACTDetectorParameters::numberOfChannels>
+      fKaplanQPEnergyByChannel{};
 
   std::array<G4int, TESSERACTDetectorParameters::numberOfChannels>
       fPhononToAluminumCrossingsByChannel{};
@@ -106,6 +141,8 @@ class TESSERACTEventAction : public G4UserEventAction {
       fQuasiparticleToTungstenCrossingsByChannel{};
   std::array<G4int, TESSERACTDetectorParameters::numberOfChannels>
       fPairBreakingInteractionsByChannel{};
+  std::array<G4int, TESSERACTDetectorParameters::numberOfChannels>
+      fKaplanAbsorptionsByChannel{};
 
   G4int fPhononTracks;
   G4int fQuasiparticleTracks;

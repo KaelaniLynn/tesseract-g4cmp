@@ -1,5 +1,6 @@
 #include "TESSERACTDetectorConstruction.hh"
 #include "TESSERACTDetectorParameters.hh"
+#include "TESSERACTFilmModel.hh"
 
 #include "G4Box.hh"
 #include "G4CMPLogicalBorderSurface.hh"
@@ -27,6 +28,10 @@
 #include "G4TwoVector.hh"
 #include "G4VisAttributes.hh"
 #include "G4VSolid.hh"
+#include "G4CMPPhononElectrode.hh"
+#include "G4MaterialPropertiesTable.hh"
+#include "G4Version.hh"
+
 
 #include <algorithm>
 #include <array>
@@ -500,6 +505,20 @@ const QETArrayLayout& SelectedLayout() {
   return kFullArrayLayout;
 }
 
+// KAPLAN: Film model selection lives in TESSERACTFilmModel.hh
+// (TESSERACT::SelectedFilmModel()).  The local copy that used to be here was
+// removed so the geometry and the stepping action can never disagree about
+// which model is active (the two parsers treated whitespace differently).
+//
+//   explicit : phonons transmit into the Al volumes and the film physics is
+//              tracked step by step (Part 2, QP transport kernel).
+//   kaplan   : phonons are absorbed at the Si/Al surface and G4CMPKaplanQP runs
+//              the pair-breaking / QP-relaxation cascade in a single call.  No
+//              BogoliubovQP tracks are created (Part 1).
+//
+// Selected with the TESSERACT_FILM_MODEL environment variable; default is
+// explicit so existing Part 2 runs are unchanged.
+
 }  // namespace
 
 TESSERACTDetectorConstruction::TESSERACTDetectorConstruction()
@@ -514,6 +533,7 @@ TESSERACTDetectorConstruction::TESSERACTDetectorConstruction()
       fAlWInterface(nullptr),
       fAlAlInterface(nullptr),
       fAlVacInterface(nullptr),
+      fSiVacSideInterface(nullptr),
       fConstructed(false) {}
 
 TESSERACTDetectorConstruction::~TESSERACTDetectorConstruction() {
@@ -523,6 +543,7 @@ TESSERACTDetectorConstruction::~TESSERACTDetectorConstruction() {
   delete fAlWInterface;
   delete fAlAlInterface;
   delete fAlVacInterface;
+  delete fSiVacSideInterface;
 }
 
 G4VPhysicalVolume* TESSERACTDetectorConstruction::Construct() {
@@ -566,6 +587,14 @@ void TESSERACTDetectorConstruction::SetupGeometry() {
 
   const G4double tungstenThickness = 40.0 * nm;
   const G4double aluminumThickness = 600.0 * nm;
+
+  // Shared by the Kaplan film model and the Al G4LatticePhysical so the two
+  // film descriptions can never disagree on the gap.
+  const G4double aluminumGap = 176.0e-6 * eV;
+
+  // KAPLAN: use the shared selector from TESSERACTFilmModel.hh.
+  const TESSERACT::FilmModel filmModel = TESSERACT::SelectedFilmModel();
+  const G4bool useKaplan = (filmModel == TESSERACT::FilmModel::Kaplan);
 
   // Tungsten TES dimensions.
   const G4double tesRectangleLength = 29.95 * um;
@@ -654,17 +683,21 @@ void TESSERACTDetectorConstruction::SetupGeometry() {
     //   P(reflect) = (1 - absProb) * reflProb
     //   P(transmit)= (1 - absProb) * (1 - reflProb)
     //
-    // Transmission requires a registered G4CMP lattice on both sides of the
-    // boundary.  Boundaries facing vacuum use reflProb = 1 as a hard backstop
-    // because vacuum provides no destination lattice.
+    // Transmission requires a registered G4CMP lattice on both sides of the boundary.
+    // Boundaries facing vacuum use reflProb = 1 as a hard backstop because vacuum provides no destination lattice.
 
-    const G4double siVacAbsorption = 0.001; // matters for modeling phonon loss
+    const G4double siVacAbsorption = 0.0;
     const G4double siVacReflection = 1.0;
-    const G4double siVacSpecular = 0.2; // 0.1-0.3 ; at our stall freq, the wavelength (~ 6 nm) is close to surface roughness
+    const G4double siVacSpecular = 0.5;   // TOP/BOTTOM (polished). NULL TEST = 0.1; try 0.5-0.95
+
+    // Diced side walls (x = +/-5 mm, y = +/-5 mm faces).  Rough -> diffuse.
+    const G4double siVacSideAbsorption = 0.0;
+    const G4double siVacSideReflection = 1.0; // keep 1.0 (vacuum has no lattice)
+    const G4double siVacSideSpecular   = 0.0; // NULL TEST = 0.1; rough sides -> 0.0
 
     // Si / Al: transmission into the film is the physics of interest
     // Reflected phonons remain in the substrate and may encounter another fin on a later bounce.
-    const G4double siAlTransmission = 0.3; // calc: 0.87 ; paper: 0.3-0.55 - doesn't matter in the end really (negligible effect on col eff)
+    const G4double siAlTransmission = 0.55; // calc: 0.87 ; paper: 0.3-0.55 - doesn't matter in the end really (negligible effect on col eff)
     const G4double siAlReflection = 1.0 - siAlTransmission;
     const G4double siAlSpecular = 0.0;
 
@@ -689,9 +722,77 @@ void TESSERACTDetectorConstruction::SetupGeometry() {
     fSiVacInterface = new G4CMPSurfaceProperty(
         "SiVacSurf", 0.0, 1.0, 0.0, 0.0,
         siVacAbsorption, siVacReflection, siVacSpecular, 0.0, 0.0, 1.0);
-    fSiAlInterface = new G4CMPSurfaceProperty(
-        "SiAlSurf", 0.0, 1.0, 0.0, 0.0,
-        0.0, siAlReflection, siAlSpecular, 0.0, 0.0, 1.0);
+    fSiVacSideInterface = new G4CMPSurfaceProperty(
+        "SiVacSideSurf", 0.0, 1.0, 0.0, 0.0,
+        siVacSideAbsorption, siVacSideReflection, siVacSideSpecular,
+        0.0, 0.0, 1.0);
+    if (useKaplan) {
+      // Part 1: Kaplan film model.
+      //
+      // absProb = siAlTransmission: the same fraction of phonon hits that used
+      // to transmit into the Al volume now enters the film and is handed to
+      // G4CMPKaplanQP.  reflProb = 1.0 so nothing ever transmits into the Al
+      // volumes, and no BogoliubovQP tracks are created.
+      //
+      // The electrode kills the absorbed phonon, reports the post-relaxation
+      // QP energy as an energy deposit on that step, and relaunches phonons
+      // that escape the film back into the silicon as new tracks.
+      fSiAlInterface = new G4CMPSurfaceProperty(
+          "SiAlSurf", 0.0, 1.0, 0.0, 0.0,
+          siAlTransmission, 1.0, siAlSpecular, 0.0, 0.0, 1.0);
+
+      G4MaterialPropertiesTable* kaplanTable =
+          fSiAlInterface->GetPhononMaterialPropertiesTablePointer();
+
+      // Geant4 11+ refuses non-standard keys unless createNewKey = true.
+      auto setKaplan = [kaplanTable](const G4String& key, G4double value) {
+#if G4VERSION_NUMBER >= 1100
+        kaplanTable->AddConstProperty(key, value, true);
+#else
+        kaplanTable->AddConstProperty(key, value);
+#endif
+      };
+
+      // KAPLAN: Entry probability into the film.  Older G4CMP versions of
+      // G4CMPKaplanQP require this key (fatal exception if missing) and apply
+      // it on top of pAbsProb.  The 0.3 is already applied by pAbsProb above,
+      // so this must be 1.0 or the transmission would be counted twice.
+      // Newer G4CMP versions ignore the key.
+      setKaplan("filmAbsorption",      1.0);
+
+      // Film description.
+      setKaplan("filmThickness",       aluminumThickness);
+      setKaplan("gapEnergy",           aluminumGap);
+      setKaplan("lowQPLimit",          3.0);
+      setKaplan("highQPLimit",         10.0);
+      setKaplan("phononLifetime",      242.0 * ps);
+      setKaplan("phononLifetimeSlope", 0.29);
+      setKaplan("vSound",              3.26 * km / s);
+      // KAPLAN: fridge temperature.  Note the explicit-mode Al lattice uses an
+      // effective temperature of 0.2 K; keep this difference in mind when
+      // comparing Kaplan and explicit runs.
+      setKaplan("temperature",         0.05 * kelvin);
+
+      // Collection losses (lateral diffusion to the TES, trapping) belong to
+      // the Part 2 P(x,y) kernel, so Kaplan must not apply its own.
+      setKaplan("absorberEff",         1.0);
+      setKaplan("absorberEffSlope",    0.0);
+
+      // No direct subgap heat credit: that energy is not QP energy and must
+      // not be weighted by the QP transport kernel.  absorberGap is set only
+      // so the table is complete; it is unused while subgapAbsorption = 0.
+      setKaplan("subgapAbsorption",    0.0);
+      setKaplan("absorberGap",         11.4e-6 * eV);
+
+      // Attach the electrode after the table is fully populated.  The surface
+      // property owns the electrode.
+      fSiAlInterface->SetPhononElectrode(new G4CMPPhononElectrode);
+    } else {
+      // Part 2: explicit transport into the Al volumes (unchanged).
+      fSiAlInterface = new G4CMPSurfaceProperty(
+          "SiAlSurf", 0.0, 1.0, 0.0, 0.0,
+          0.0, siAlReflection, siAlSpecular, 0.0, 0.0, 1.0);
+    }
     fSiWInterface = new G4CMPSurfaceProperty(
         "SiWSurf", 0.0, 1.0, 0.0, 0.0,
         siWAbsorption, siWReflection, siWSpecular, 0.0, 0.0, 1.0);
@@ -725,6 +826,32 @@ void TESSERACTDetectorConstruction::SetupGeometry() {
   substrateVis->SetVisibility(true);
   substrateVis->SetForceSolid(true);
   substrateLogical->SetVisAttributes(substrateVis);
+
+  // Side-wall vacuum slabs: give the four diced faces their own border
+  // surface.  Top/bottom still border the world and use fSiVacInterface.
+  // reflProb = 1 on these faces, so phonons never enter the slabs.
+  const G4double sideSlabT = 1.0 * um;
+  struct SideSlab { const char* name; G4double hx, hy, px, py; };
+  const std::array<SideSlab, 4> sideSlabs = {{
+      {"SiliconSideVac_px", 0.5 * sideSlabT, 0.5 * substrateDimY,
+        0.5 * substrateDimX + 0.5 * sideSlabT, 0.0},
+      {"SiliconSideVac_mx", 0.5 * sideSlabT, 0.5 * substrateDimY,
+       -0.5 * substrateDimX - 0.5 * sideSlabT, 0.0},
+      {"SiliconSideVac_py", 0.5 * substrateDimX, 0.5 * sideSlabT,
+        0.0,  0.5 * substrateDimY + 0.5 * sideSlabT},
+      {"SiliconSideVac_my", 0.5 * substrateDimX, 0.5 * sideSlabT,
+        0.0, -0.5 * substrateDimY - 0.5 * sideSlabT}}};
+  std::vector<G4VPhysicalVolume*> sideSlabPhys;
+  for (const auto& s : sideSlabs) {
+    auto* solid = new G4Box(G4String(s.name) + "_solid",
+                            s.hx, s.hy, 0.5 * substrateDimZ);
+    auto* logical = new G4LogicalVolume(solid, fVacuum,
+                                        G4String(s.name) + "_log");
+    logical->SetVisAttributes(G4VisAttributes::GetInvisible());
+    sideSlabPhys.push_back(new G4PVPlacement(
+        nullptr, G4ThreeVector(s.px, s.py, 0.0), logical, s.name,
+        worldLogical, false, 0, checkOverlaps));
+  }
 
   // Silicon lattice.
   auto* latticeManager = G4LatticeManager::GetLatticeManager();
@@ -888,7 +1015,6 @@ void TESSERACTDetectorConstruction::SetupGeometry() {
   }
 
   const G4double aluminumPolycrystalMFP = 10.0 * nm;
-  const G4double aluminumGap = 176.0e-6 * eV;
   const G4double aluminumEffectiveTemperature = 0.2 * kelvin;
   const G4double aluminumDiffusionConstant = 6.0 * um * um / ns;
   const G4double aluminumQPTrapTime = 10.0 * us;
@@ -1016,6 +1142,15 @@ void TESSERACTDetectorConstruction::SetupGeometry() {
     }
   }
 
+  // Diced side walls.
+  for (std::size_t i = 0; i < sideSlabPhys.size(); ++i) {
+    const G4String n = "silicon_sidewall_" + std::to_string(i);
+    addBorder("border_" + n + "_forward",
+              substratePhys, sideSlabPhys[i], fSiVacSideInterface);
+    addBorder("border_" + n + "_reverse",
+              sideSlabPhys[i], substratePhys, fSiVacSideInterface);
+  }
+
   // Exposed silicon-vacuum surface in both directions.
   addBorder("border_silicon_to_vacuum",
             substratePhys, fWorldPhys, fSiVacInterface);
@@ -1026,5 +1161,8 @@ void TESSERACTDetectorConstruction::SetupGeometry() {
          << channelCount << " channel(s) x " << qetCount << " QET(s), die "
          << substrateDimX / mm << " x " << substrateDimY / mm << " x "
          << substrateDimZ / mm << " mm, volume names "
-         << (layout.decorateNames ? "suffixed" : "bare") << G4endl;
+         << (layout.decorateNames ? "suffixed" : "bare")
+         << ", film model "
+         << (useKaplan ? "kaplan (Part 1)" : "explicit (Part 2)")
+         << G4endl;
 }
