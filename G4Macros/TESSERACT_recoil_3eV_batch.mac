@@ -77,4 +77,4 @@
 # !!! Run !!!
 
 /run/printProgress 1
-/run/beamOn 50
+/run/beamOn 5
