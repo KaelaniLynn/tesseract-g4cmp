@@ -505,6 +505,78 @@ const QETArrayLayout& SelectedLayout() {
   return kFullArrayLayout;
 }
 
+// Film physics presets
+//
+// Everything that differs between "real tungsten" and the uniformity
+// cross-check lives here.  kTrueTungsten reproduces the original hard-coded
+// values exactly and is the default.  Select the cross-check with
+// TESSERACT_QP_MODE=uniformity; leaving the variable unset (or setting it to
+// "true" / "tungsten") gives real tungsten.
+
+// Single source of truth for the Al gap: Al lattice, Kaplan table, and the
+// uniformity-mode W lattice all use this value.
+const G4double kAluminumGap = 176.0e-6 * eV;
+
+struct FilmPhysicsPreset {
+  const char* name;
+  // Al lattice (fins + contacts)
+  G4double alTeff;
+  G4double alTrapTime;
+  // W lattice (TES)
+  G4double wMFP;
+  G4double wGap;
+  G4double wTeff;
+  G4double wDiffusion;
+  G4double wTrapTime;
+  // Al/W surface, QP channel
+  G4double alWQPAbsorption;
+  G4double alWQPReflection;
+};
+
+const FilmPhysicsPreset kTrueTungsten = {
+    "trueTungsten",
+    0.2 * kelvin, 10.0 * us,                       // Al
+    10.0 * nm, 11.4e-6 * eV, 0.02 * kelvin,        // W
+    1.0 * um * um / ns, 100.0 * us,
+    1.0, 1.0};                                     // QPs absorbed at Al/W
+
+// W is made indistinguishable from Al, the Al/W boundary is fully
+// transparent to QPs, and trapping is slow, so QP deaths should be
+// uniform over the whole Al+W film if the geometry has no bias.
+const FilmPhysicsPreset kUniformityTest = {
+    "uniformity",
+    0.1 * kelvin, 20.0 * us,                       // Al
+    10.0 * nm, kAluminumGap, 0.1 * kelvin,         // W = Al
+    6.0 * um * um / ns, 20.0 * us,
+    0.0, 0.0};                                     // QPs transmit freely
+
+const FilmPhysicsPreset& SelectedFilmPreset() {
+  const char* env = std::getenv("TESSERACT_QP_MODE");
+  if (env == nullptr) return kTrueTungsten;
+
+  std::string value(env);
+  value.erase(std::remove_if(value.begin(), value.end(),
+                             [](unsigned char c) { return std::isspace(c); }),
+              value.end());
+  std::transform(value.begin(), value.end(), value.begin(),
+                 [](unsigned char c) {
+                   return static_cast<char>(std::tolower(c));
+                 });
+
+  if (value.empty()) return kTrueTungsten;
+  if (value == "uniformity") return kUniformityTest;
+  if (value == "true" || value == "tungsten" || value == "truetungsten") {
+    return kTrueTungsten;
+  }
+
+  G4Exception("TESSERACTDetectorConstruction::SelectedFilmPreset",
+              "TESGeom003", JustWarning,
+              ("Unrecognised TESSERACT_QP_MODE='" + value +
+               "'; expected 'uniformity' or 'tungsten'.  Using trueTungsten.")
+                  .c_str());
+  return kTrueTungsten;
+}
+
 // KAPLAN: Film model selection lives in TESSERACTFilmModel.hh
 // (TESSERACT::SelectedFilmModel()).  The local copy that used to be here was
 // removed so the geometry and the stepping action can never disagree about
@@ -534,6 +606,7 @@ TESSERACTDetectorConstruction::TESSERACTDetectorConstruction()
       fAlAlInterface(nullptr),
       fAlVacInterface(nullptr),
       fSiVacSideInterface(nullptr),
+      fWVacInterface(nullptr),
       fConstructed(false) {}
 
 TESSERACTDetectorConstruction::~TESSERACTDetectorConstruction() {
@@ -544,6 +617,7 @@ TESSERACTDetectorConstruction::~TESSERACTDetectorConstruction() {
   delete fAlAlInterface;
   delete fAlVacInterface;
   delete fSiVacSideInterface;
+  delete fWVacInterface;
 }
 
 G4VPhysicalVolume* TESSERACTDetectorConstruction::Construct() {
@@ -579,6 +653,10 @@ void TESSERACTDetectorConstruction::SetupGeometry() {
   // centred QET on a small die.  See SelectedLayout() above.
   const QETArrayLayout& layout = SelectedLayout();
 
+  // Real tungsten (default) or the uniformity cross-check.  See
+  // SelectedFilmPreset() above.
+  const FilmPhysicsPreset& film = SelectedFilmPreset();
+
   const G4int channelCount = layout.channelCount;
   const G4int qetCount = layout.qetCount;
   const G4double substrateDimX = layout.substrateDimX;
@@ -590,7 +668,7 @@ void TESSERACTDetectorConstruction::SetupGeometry() {
 
   // Shared by the Kaplan film model and the Al G4LatticePhysical so the two
   // film descriptions can never disagree on the gap.
-  const G4double aluminumGap = 176.0e-6 * eV;
+  const G4double aluminumGap = kAluminumGap;
 
   // KAPLAN: use the shared selector from TESSERACTFilmModel.hh.
   const TESSERACT::FilmModel filmModel = TESSERACT::SelectedFilmModel();
@@ -676,6 +754,11 @@ void TESSERACTDetectorConstruction::SetupGeometry() {
     // phonon min k,
     // QP absorption, QP reflection.
     //
+    // Always pass all 10 doubles.  G4CMP-662 adds 9- and 11-double
+    // constructors that insert a charge specular probability as the third
+    // argument; a 9-double call would compile silently with every phonon
+    // argument shifted by one.
+    //
     // Evaluation order is important: G4CMP tests absorption first, then
     // reflection, and finally falls through to transmission.  reflProb is
     // therefore conditional on the track failing the absorption draw:
@@ -708,12 +791,16 @@ void TESSERACTDetectorConstruction::SetupGeometry() {
     const G4double siWSpecular = 0.0;
 
     // Al / W: quasiparticle collection
-    // A QP reaching W falls into its much smaller superconducting gap and is energetically forbidden from returning to Al.
+    // trueTungsten: a QP reaching W falls into its much smaller superconducting
+    //   gap and is energetically forbidden from returning to Al, so it is
+    //   absorbed at the surface (abs = 1).
+    // uniformity: the surface is fully transparent to QPs (abs = refl = 0) and
+    //   W carries Al properties, so the boundary should be invisible.
     const G4double alWPhononAbsorption = 0.05;
     const G4double alWPhononReflection = 1.0;
     const G4double alWSpecular = 0.0;
-    const G4double alWQPAbsorption = 1.0;
-    const G4double alWQPReflection = 1.0;
+    const G4double alWQPAbsorption = film.alWQPAbsorption;
+    const G4double alWQPReflection = film.alWQPReflection;
 
     // Al / vacuum.
     const G4double alVacReflection = 1.0;
@@ -808,6 +895,14 @@ void TESSERACTDetectorConstruction::SetupGeometry() {
     fAlVacInterface = new G4CMPSurfaceProperty(
         "AlVacSurf", 0.0, 1.0, 0.0, 0.0,
         0.0, alVacReflection, alVacSpecular, 0.0, 0.0, 1.0);
+    // W / vacuum: the exposed top face and sidewalls of the TES bar.  Only
+    // reachable once QPs can enter W (uniformity mode); in trueTungsten mode
+    // QPs are absorbed at Al/W and phonons reflect at Si/W, so nothing gets
+    // inside W to hit this face and results are unchanged.
+    fWVacInterface = new G4CMPSurfaceProperty(
+        "WVacSurf", 0.0, 1.0, 0.0, 0.0,
+        0.0, 1.0, 0.0, 0.0,     // phonons: reflect, diffuse
+        0.0, 1.0);              // QPs: reflect
   }
 
   // Silicon substrate.
@@ -1015,9 +1110,9 @@ void TESSERACTDetectorConstruction::SetupGeometry() {
   }
 
   const G4double aluminumPolycrystalMFP = 10.0 * nm;
-  const G4double aluminumEffectiveTemperature = 0.2 * kelvin;
+  const G4double aluminumEffectiveTemperature = film.alTeff;
   const G4double aluminumDiffusionConstant = 6.0 * um * um / ns;
-  const G4double aluminumQPTrapTime = 10.0 * us;
+  const G4double aluminumQPTrapTime = film.alTrapTime;
 
   for (const auto& channelAluminum : aluminumVolumes) {
     const std::array<G4VPhysicalVolume*, 4> channelVolumes = {
@@ -1044,21 +1139,22 @@ void TESSERACTDetectorConstruction::SetupGeometry() {
   // non-default Gap0Energy and Tcrit; without it, reflProb is forced to 1.0 at
   // Al/W and no QP can be collected.
   //
-  // Elastic properties are borrowed from Al.  W is a 40 nm terminal absorber,
-  // so nothing propagates far enough for those values to matter.  The gap is
+  // Elastic properties are borrowed from Al.  In trueTungsten mode the gap is
   // the important quantity: Delta_W ~ 11.4 ueV versus Delta_Al = 176 ueV makes
-  // W a deep trap, which is the collection mechanism.  Every TES placement
-  // needs its own registered physical lattice; G4LatticeManager takes
-  // ownership, so a shared object would be double-freed on re-Construct().
+  // W a deep trap, which is the collection mechanism.  In uniformity mode
+  // every W parameter equals the Al value (see kUniformityTest).  Every TES
+  // placement needs its own registered physical lattice; G4LatticeManager
+  // takes ownership, so a shared object would be double-freed on
+  // re-Construct().
   for (const auto& channelTES : tesVolumes) {
     for (auto* tesPhys : channelTES) {
       auto* physicalTungstenLattice = new G4LatticePhysical(
           aluminumLattice,
-          10.0 * nm,
-          11.4e-6 * eV,
-          0.02 * kelvin,
-          1.0 * um * um / ns,
-          100.0 * us);
+          film.wMFP,
+          film.wGap,
+          film.wTeff,
+          film.wDiffusion,
+          film.wTrapTime);
       physicalTungstenLattice->SetMillerOrientation(1, 0, 0);
       latticeManager->RegisterLattice(tesPhys, physicalTungstenLattice);
     }
@@ -1125,6 +1221,15 @@ void TESSERACTDetectorConstruction::SetupGeometry() {
           tesPhys,
           fSiWInterface);
 
+      // Exposed W bar faces (top and sidewalls inside the window).
+      if (&film == &kUniformityTest) {  // uniformity test only
+        addBidirectional(
+            "tungsten_world_" + id,
+            tesPhys,
+            fWorldPhys,
+            fWVacInterface);
+      }
+
       for (G4int sideIndex = 0; sideIndex < 2; ++sideIndex) {
         const G4String sideId = id + "_" + sides[sideIndex];
 
@@ -1164,5 +1269,6 @@ void TESSERACTDetectorConstruction::SetupGeometry() {
          << (layout.decorateNames ? "suffixed" : "bare")
          << ", film model "
          << (useKaplan ? "kaplan (Part 1)" : "explicit (Part 2)")
+         << ", film physics " << film.name
          << G4endl;
 }
