@@ -20,7 +20,7 @@ namespace {
 // Let phonons propagate normally, including transmission into aluminum and scPairBreaking
 // Kill each BogoliubovQP while Geant4 is classifying the new track, before that QP can take a qpDiffusion, qpRadiatesPhonon, trapping, or other transport step
 // Set to false and rebuild when full QP transport is needed again.
-constexpr G4bool kKillQuasiparticlesBeforeTracking = false;
+constexpr G4bool kKillQuasiparticlesBeforeTracking = true;
 
 class TESSERACTStageOneStackingAction : public G4CMPStackingAction {
  public:
