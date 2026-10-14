@@ -41,6 +41,7 @@ class QuasiparticleSteppingAction : public G4UserSteppingAction {
   // Save every Nth routine QP diffusion step.
   G4int fQPStepStride;
 
+
   // Write a row for every geometry-boundary crossing.
   // A phonon that reflects hundreds of times writes hundreds of rows,
   // so this is off by default.

@@ -17,6 +17,7 @@
 #include "TESSERACTEventAction.hh"
 #include "TESSERACTFilmModel.hh"  // KAPLAN: shared film-model switch
 
+#include "G4EventManager.hh"
 #include "G4CMPTrackUtils.hh"
 #include "G4CMPVTrackInfo.hh"
 #include "G4Event.hh"             // KAPLAN
@@ -45,6 +46,117 @@
 using namespace TESSERACTDetectorParameters;
 
 namespace {
+
+// Stuck-QP guards.
+//
+// At low Al/W absorption a QP reflected off the W can diffuse into a vertex
+// of the AluminumLeftFin outline (seen at x = -13.00 um, y = +/-6.50 um).
+// G4CMPQPDiffusion sizes each step from the 2D safety to the nearest edge,
+// which is ~0 at a vertex, so the step collapses to ~3 fs / ~nm.  Each step
+// also costs two tessellated-solid safety queries (the fin is a non-convex
+// G4ExtrudedSolid), so the track advances only a few fs per second of CPU
+// and would need ~1e9 steps to reach the Al trap time.  qpDiffusion steps do
+// not increment the reflection count, so /g4cmp/qpBounces never stops them.
+//
+// Guard 1 (window): over kGuardWindow consecutive steps, if the QP moved less
+// than kGuardMinMove AND its clock advanced less than kGuardMinTime, kill it.
+// A healthy QP advances ~100s of ns in a few tens of steps, so it never
+// trips this.  Kills are logged to TESSERACTStuckQPs.csv.
+//
+// Guard 2 (hard cap): any QP past kMaxQPSteps is killed regardless.
+constexpr G4int kGuardWindow  = 1000;
+const G4double  kGuardMinMove = 0.1 * um;
+const G4double  kGuardMinTime = 0.1 * ns;
+constexpr G4int kMaxQPSteps   = 2000000;
+
+struct StuckGuardState {
+  G4int trackID = -1;
+  G4int windowSteps = 0;
+  G4ThreeVector anchorPos;
+  G4double anchorTime = 0.0;
+  G4int nKilled = 0;
+};
+
+StuckGuardState& GuardState() {
+  thread_local StuckGuardState state;
+  return state;
+}
+
+std::ofstream& StuckQPStream() {
+  thread_local std::ofstream stream;
+  thread_local G4bool opened = false;
+  if (!opened) {
+    opened = true;
+    std::string fileName = "TESSERACTStuckQPs";
+    const G4int threadID = G4Threading::G4GetThreadId();
+    if (threadID >= 0) fileName += "_t" + std::to_string(threadID);
+    fileName += ".csv";
+    stream.open(fileName, std::ios::out | std::ios::trunc);
+    stream << std::setprecision(12);
+    stream << "run_id,event_id,track_id,step_id,x_mm,y_mm,z_mm,t_ns,"
+              "kinetic_energy_eV,volume,moved_um,elapsed_ns\n";
+  }
+  return stream;
+}
+
+// Returns true if the QP was killed.  Must be called only for BogoliubovQP.
+G4bool KillIfStuckQP(const G4Step* step) {
+  G4Track* track = step->GetTrack();
+  if (track->GetTrackStatus() != fAlive) return false;
+
+  StuckGuardState& g = GuardState();
+  const G4StepPoint* post = step->GetPostStepPoint();
+  const G4ThreeVector pos = post->GetPosition();
+  const G4double t = post->GetGlobalTime();
+
+  // new track (track IDs restart every event, so also reset on step 1)
+  if (track->GetCurrentStepNumber() == 1 || track->GetTrackID() != g.trackID) {
+    g.trackID = track->GetTrackID();
+    g.windowSteps = 0;
+    g.anchorPos = pos;
+    g.anchorTime = t;
+    return false;
+  }
+
+  if (++g.windowSteps < kGuardWindow) return false;
+
+  const G4double moved = (pos - g.anchorPos).mag();
+  const G4double elapsed = t - g.anchorTime;
+  g.windowSteps = 0;
+  g.anchorPos = pos;
+  g.anchorTime = t;
+  if (moved >= kGuardMinMove || elapsed >= kGuardMinTime) return false;
+
+  // stuck: kill and log
+  track->SetTrackStatus(fStopAndKill);
+  ++g.nKilled;
+
+  const G4RunManager* runManager = G4RunManager::GetRunManager();
+  const G4Run* run = runManager->GetCurrentRun();
+  const G4Event* event = runManager->GetCurrentEvent();
+  const G4int runID = run ? run->GetRunID() : -1;
+  const G4int eventID = event ? event->GetEventID() : -1;
+  const G4VPhysicalVolume* pv = step->GetPreStepPoint()->GetPhysicalVolume();
+  const G4String volName = pv ? pv->GetName() : G4String("none");
+
+  StuckQPStream()
+      << runID << ',' << eventID << ',' << track->GetTrackID() << ','
+      << track->GetCurrentStepNumber() << ','
+      << pos.x() / mm << ',' << pos.y() / mm << ',' << pos.z() / mm << ','
+      << t / ns << ',' << post->GetKineticEnergy() / eV << ','
+      << volName << ',' << moved / um << ',' << elapsed / ns
+      << std::endl;   // flush so the file is current while the job runs
+
+  G4cout << "[TESSERACT] stuck QP killed: run " << runID
+         << " event " << eventID
+         << " track " << track->GetTrackID()
+         << " step " << track->GetCurrentStepNumber()
+         << " in " << volName
+         << " at (" << pos.x() / um << ", " << pos.y() / um << ", "
+         << pos.z() / um << ") um, t = " << t / ns << " ns"
+         << "  [total stuck: " << g.nKilled << "]" << G4endl;
+  return true;
+}
 
 // KAPLAN: the local KaplanFilmModelSelected() parser was removed.  The mode is
 // now read from TESSERACT::SelectedFilmModel() (TESSERACTFilmModel.hh), the
@@ -349,6 +461,34 @@ void QuasiparticleSteppingAction::
       != std::string::npos;
 
 
+  // Stuck-QP guards (see the anonymous namespace above).
+  //
+  // Done before any bookkeeping so that trackStatus below already reads
+  // fStopAndKill and the step is written as the track's final step.
+  if (isQuasiparticle) {
+    // Guard 1: no motion and no clock progress over a window of steps
+    KillIfStuckQP(step);
+
+    // Guard 2: hard step cap (backstop)
+    if (track->GetCurrentStepNumber() > kMaxQPSteps
+        && track->GetTrackStatus() == fAlive) {
+      const G4ThreeVector& position = track->GetPosition();
+      const G4Event* currentEvent =
+          G4RunManager::GetRunManager()->GetCurrentEvent();
+      G4cout << "[TESSERACT] killing stuck QP (step cap): event "
+             << (currentEvent ? currentEvent->GetEventID() : -1)
+             << ", track " << track->GetTrackID()
+             << ", step " << track->GetCurrentStepNumber()
+             << ", volume " << track->GetVolume()->GetName()
+             << ", at (" << position.x() / um << ", "
+             << position.y() / um << ", " << position.z() / um
+             << ") um, t = " << track->GetGlobalTime() / ns << " ns"
+             << G4endl;
+      step->GetTrack()->SetTrackStatus(fStopAndKill);
+    }
+  }
+
+
   // volumes before and after the step
 
   const G4VPhysicalVolume* preVolume =
@@ -443,6 +583,9 @@ void QuasiparticleSteppingAction::
   // post-step volume, but the track stays alive, so fStopAndKill separates
   // the two.  At this boundary the deposit on the step is Kaplan's
   // post-relaxation QP energy (absorberEff = 1).
+  //
+  // Bond pads are named "BondPad_*" (no "Aluminum"), so a pad absorption can
+  // never satisfy this test.
   const G4bool kaplanAbsorption =
       kaplanMode
       && isPhonon
@@ -460,6 +603,20 @@ void QuasiparticleSteppingAction::
     kaplanQPEnergy =
         niel > 0.0 ? niel : step->GetTotalEnergyDeposit();
   }
+
+
+  // BOND PADS: phonon absorbed by a wire-bond pad (either film model).
+  //
+  // The pads are not read out, so this energy is lost.  The absorption step
+  // has a silicon pre-step volume and carries the deposit (full phonon energy
+  // in explicit mode, post-relaxation QP energy in Kaplan mode), so it must be
+  // kept out of edep_silicon below.
+  const G4bool bondPadAbsorption =
+      isPhonon
+      && postStepPoint->GetStepStatus() == fGeomBoundary
+      && postVolumeName.find("BondPad") != std::string::npos
+      && track->GetTrackStatus() == fStopAndKill;
+
 
   // KAPLAN: per-absorption validation row (debug runs only).
   if (kaplanAbsorption && fWriteTrackSteps) {
@@ -494,7 +651,9 @@ void QuasiparticleSteppingAction::
     // G4CMP phonon/QP processes frequently report zero ordinary deposited energy because energy is transferred through track creation and conversion instead
     // Kaplan deposits sit on a silicon-side step; they are recorded separately
     // below and kept out of edep_silicon so the two are never mixed.
-    if (!kaplanAbsorption) {
+    // BOND PADS: pad absorptions also sit on a silicon-side step and are
+    // excluded for the same reason.
+    if (!kaplanAbsorption && !bondPadAbsorption) {
       fEventAction->AddEnergyDeposit(
           preVolumeName,
           weight * step->GetTotalEnergyDeposit());
@@ -599,6 +758,7 @@ void QuasiparticleSteppingAction::
       || phononEntersAluminum
       || qpEntersTungsten
       || kaplanAbsorption
+      || bondPadAbsorption       // BOND PADS
       || isImportantProcess
       || isPeriodicSample;
 

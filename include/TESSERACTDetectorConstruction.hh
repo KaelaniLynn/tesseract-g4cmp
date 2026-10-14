@@ -33,6 +33,7 @@ class TESSERACTDetectorConstruction : public G4VUserDetectorConstruction {
   G4CMPSurfaceProperty* fAlVacInterface;
   G4CMPSurfaceProperty* fSiVacSideInterface;  // diced side walls
   G4CMPSurfaceProperty* fWVacInterface;  // exposed W faces (uniformity test only)
+  G4CMPSurfaceProperty* fSiPadInterface; // Si -> Al wire-bond pads (phonon sink)
 
   G4bool fConstructed;
 };
