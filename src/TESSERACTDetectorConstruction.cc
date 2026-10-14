@@ -914,7 +914,8 @@ void TESSERACTDetectorConstruction::SetupGeometry() {
     // the post-relaxation QP energy as a deposit on that step, and relaunches
     // phonons that escape the film back into the Si as new tracks.
     auto attachKaplan = [&](G4CMPSurfaceProperty* surface,
-                            G4double filmThickness) {
+                            G4double filmThickness,
+                            G4double transmission) {
       G4MaterialPropertiesTable* table =
           surface->GetPhononMaterialPropertiesTablePointer();
       // Geant4 11+ refuses non-standard keys unless createNewKey = true.
@@ -927,7 +928,12 @@ void TESSERACTDetectorConstruction::SetupGeometry() {
       };
       // Must be 1.0: transmission is already applied through absProb, and
       // older G4CMP versions multiply by this key as well.
-      setKaplan("filmAbsorption",      1.0);
+      // G4CMPBoundaryUtils tests the electrode BEFORE the surface absProb, and
+      // G4CMPPhononElectrode::IsNearElectrode() draws against filmAbsorption.
+      // Si->Al transmission is therefore set HERE.  The surface absProb must be
+      // 0 so phonons failing this draw reflect into the Si instead of being
+      // killed by plain absorption without the Kaplan cascade.
+      setKaplan("filmAbsorption",      transmission);
       setKaplan("temperature",         kFridgeTemperature);
       setKaplan("filmThickness",       filmThickness);
       setKaplan("gapEnergy",           aluminumGap);
@@ -947,11 +953,12 @@ void TESSERACTDetectorConstruction::SetupGeometry() {
     };
 
     if (useKaplan) {
-      // Part 1: Kaplan film model on the QET fins.
+      // Part 1: Kaplan film model on the QET fins.  Transmission lives in
+      // filmAbsorption (see attachKaplan); absProb must stay 0.
       fSiAlInterface = new G4CMPSurfaceProperty(
           "SiAlSurf", 0.0, 1.0, 0.0, 0.0,
-          siAlTransmission, 1.0, siAlSpecular, 0.0, 0.0, 1.0);
-      attachKaplan(fSiAlInterface, aluminumThickness);
+          0.0, 1.0, siAlSpecular, 0.0, 0.0, 1.0);
+      attachKaplan(fSiAlInterface, aluminumThickness, siAlTransmission);
     } else {
       // Part 2: explicit transport into the Al volumes (unchanged).
       fSiAlInterface = new G4CMPSurfaceProperty(
@@ -967,8 +974,9 @@ void TESSERACTDetectorConstruction::SetupGeometry() {
     //   explicit: plain absorption, the full phonon energy is lost.
     fSiPadInterface = new G4CMPSurfaceProperty(
         "SiPadSurf", 0.0, 1.0, 0.0, 0.0,
-        siAlTransmission, 1.0, siAlSpecular, 0.0, 0.0, 1.0);
-    if (useKaplan) attachKaplan(fSiPadInterface, kBondPadThickness);
+        useKaplan ? 0.0 : siAlTransmission, 1.0, siAlSpecular, 0.0, 0.0, 1.0);
+    if (useKaplan)
+      attachKaplan(fSiPadInterface, kBondPadThickness, siAlTransmission);
 
     fSiWInterface = new G4CMPSurfaceProperty(
         "SiWSurf", 0.0, 1.0, 0.0, 0.0,

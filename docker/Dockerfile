@@ -100,11 +100,13 @@ RUN source /tools/geant4-install/bin/geant4.sh && \
     test "$(geant4-config --version)" = "${GEANT4_VERSION}"
 
 # Download and build the pinned G4CMP release against this Geant4 install.
-RUN git clone \
-      --branch "${G4CMP_VERSION}" \
-      --depth 1 \
-      https://github.com/G4CMP/G4CMP.git \
-      /tools/G4CMP-source
+ARG G4CMP_COMMIT=6d3985b2f1b6b776930f42b37b79fef173c74962
+RUN git config --global --add safe.directory /tools/G4CMP-source \
+ && git init -q -b main /tools/G4CMP-source \
+ && cd /tools/G4CMP-source \
+ && git remote add origin https://github.com/G4CMP/G4CMP.git \
+ && git fetch --depth 1 origin ${G4CMP_COMMIT} \
+ && git checkout -q --detach FETCH_HEAD
 
 RUN source /tools/geant4-install/bin/geant4.sh && \
     cmake \

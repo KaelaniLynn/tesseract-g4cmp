@@ -1,44 +1,50 @@
 /control/verbose 0
-/run/verbose 0
+/run/verbose 1
 /event/verbose 0
 /tracking/verbose 0
 
 /g4cmp/temperature 0.05 K
 /g4cmp/phononBounces 10000
-/g4cmp/qpBounces 1000000          
-/g4cmp/minEPhonons 0.0000001 eV
+/g4cmp/qpBounces 1000000
+/g4cmp/minEPhonons 0.00035 eV
 
 /run/initialize
 /tesseract/output/writeTrackSteps true
-/tesseract/output/qpStepStride 1
+/tesseract/output/qpStepStride 1000
 /tesseract/output/phononStepStride 1000
 
 /tesseract/source/mode qp
 /tesseract/source/randomize false
-/tesseract/source/qpEnergy 0.5e-3 eV
+/tesseract/source/qpEnergy 0.45e-3 eV
 /tesseract/source/qpCount 1
-/run/printProgress 10            
+/run/printProgress 1
 
 /random/setSeeds 390 19
 /tesseract/source/position -35 0 500.02 um
+/control/echo "=== Run 0: x = -35 um ==="
 /run/beamOn 100
 
 /random/setSeeds 202 2
 /tesseract/source/position -50 0 500.02 um
+/control/echo "=== Run 1: x = -50 um ==="
 /run/beamOn 100
 
 /random/setSeeds 303 3
 /tesseract/source/position -70 0 500.02 um
+/control/echo "=== Run 2: x = -70 um ==="
 /run/beamOn 100
 
 /random/setSeeds 404 4
 /tesseract/source/position -90 0 500.02 um
+/control/echo "=== Run 3: x = -90 um ==="
 /run/beamOn 100
 
 /random/setSeeds 505 5
 /tesseract/source/position -110 0 500.02 um
+/control/echo "=== Run 4: x = -110 um ==="
 /run/beamOn 100
 
 /random/setSeeds 606 6
 /tesseract/source/position -130 0 500.02 um
+/control/echo "=== Run 5: x = -130 um ==="
 /run/beamOn 100
