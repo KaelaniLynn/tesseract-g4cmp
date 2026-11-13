@@ -27,24 +27,23 @@ class QuasiparticleSteppingAction : public G4UserSteppingAction {
   void ExportStepInformation(const G4Step* step);
 
  private:
-  // Step-information output file.
+  // step-information output file
   std::ofstream fOutputFile;
 
   TESSERACTEventAction* fEventAction;
 
-  // Output controls.
+  // output controls
   G4bool fWriteTrackSteps;
 
-  // Save every Nth routine phonon step.
+  // save every Nth routine phonon step
   G4int fPhononStepStride;
 
-  // Save every Nth routine QP diffusion step.
+  // save every Nth routine QP diffusion step
   G4int fQPStepStride;
 
 
-  // Write a row for every geometry-boundary crossing.
-  // A phonon that reflects hundreds of times writes hundreds of rows,
-  // so this is off by default.
+  // write a row for every geometry-boundary crossing
+  // a phonon that reflects hundreds of times writes hundreds of rows, so this is off by default
   G4bool fWriteBoundarySteps;
 
   G4int fLastTrackID = -1;
