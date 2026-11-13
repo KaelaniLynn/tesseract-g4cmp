@@ -1,0 +1,45 @@
+ARG GEANT4_VERSION=11.4.1
+ARG G4CMP_COMMIT=6d3985b2f1b6b776930f42b37b79fef173c74962
+
+# build stage
+FROM ubuntu:22.04 AS builder
+ARG GEANT4_VERSION
+ARG G4CMP_COMMIT
+ARG BUILD_JOBS=8
+ENV DEBIAN_FRONTEND=noninteractive
+SHELL ["/bin/bash", "-o", "pipefail", "-c"]
+RUN apt-get update && apt-get install -y --no-install-recommends \
+      ca-certificates build-essential cmake ninja-build git wget \
+      libexpat1-dev libxerces-c-dev \
+ && rm -rf /var/lib/apt/lists/*
+
+RUN wget -q "https://gitlab.cern.ch/geant4/geant4/-/archive/v${GEANT4_VERSION}/geant4-v${GEANT4_VERSION}.tar.gz" -O /tmp/g4.tgz \
+ && mkdir -p /src && tar xzf /tmp/g4.tgz -C /src && rm /tmp/g4.tgz \
+ && cmake -S /src/geant4-v${GEANT4_VERSION} -B /build/geant4 -G Ninja \
+      -DCMAKE_INSTALL_PREFIX=/tools/geant4-install -DCMAKE_BUILD_TYPE=Release -DCMAKE_CXX_STANDARD=17 \
+      -DGEANT4_BUILD_MULTITHREADED=ON -DGEANT4_INSTALL_DATA=ON -DGEANT4_INSTALL_EXAMPLES=OFF \
+      -DGEANT4_USE_GDML=ON -DGEANT4_USE_SYSTEM_EXPAT=ON \
+ && cmake --build /build/geant4 --parallel ${BUILD_JOBS} && cmake --install /build/geant4
+
+RUN git init -q -b main /src/G4CMP && cd /src/G4CMP \
+ && git remote add origin https://github.com/G4CMP/G4CMP.git \
+ && git fetch --depth 1 origin ${G4CMP_COMMIT} && git checkout -q --detach FETCH_HEAD \
+ && cmake -S /src/G4CMP -B /build/G4CMP -G Ninja \
+      -DCMAKE_INSTALL_PREFIX=/tools/G4CMP-install -DCMAKE_BUILD_TYPE=Release -DCMAKE_CXX_STANDARD=17 \
+      -DGeant4_DIR=/tools/geant4-install/lib/cmake/Geant4 \
+ && cmake --build /build/G4CMP --parallel ${BUILD_JOBS} && cmake --install /build/G4CMP
+
+# runtime stage (keeps compilers so the app can be built against it)
+FROM ubuntu:22.04
+ARG G4CMP_COMMIT
+ENV DEBIAN_FRONTEND=noninteractive
+RUN apt-get update && apt-get install -y --no-install-recommends \
+      build-essential cmake ninja-build libexpat1-dev libxerces-c-dev python3 \
+ && rm -rf /var/lib/apt/lists/*
+COPY --from=builder /tools /tools
+RUN chmod -R a+rX /tools
+ENV Geant4_DIR=/tools/geant4-install/lib/cmake/Geant4 \
+    CMAKE_PREFIX_PATH=/tools/G4CMP-install:/tools/geant4-install \
+    PATH=/tools/geant4-install/bin:/usr/local/bin:/usr/bin:/bin
+LABEL g4cmp.commit=${G4CMP_COMMIT} geant4.version=11.4.1
+CMD ["/bin/bash"]
