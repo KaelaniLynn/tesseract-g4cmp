@@ -33,7 +33,7 @@ inline FilmModel ParseFilmModelFromEnvironment() {
   return FilmModel::Explicit;
 }
 
-// Parsed once per process; shared by all translation units and threads.
+// parsed once per process; shared by all translation units and threads
 inline FilmModel SelectedFilmModel() {
   static const FilmModel model = ParseFilmModelFromEnvironment();
   return model;

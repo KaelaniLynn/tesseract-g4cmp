@@ -104,13 +104,10 @@ TESSERACTEventAction::TESSERACTEventAction()
       << "right_qp_to_tungsten_crossings,"
       << "left_pair_breaking_interactions,"
       << "right_pair_breaking_interactions,"
-      // Kaplan film model (Part 1).  Appended so existing column positions
-      // are unchanged.
-      //   kaplan_absorbed_phonon_energy_eV : gross phonon energy handed to the
-      //     film.  Can exceed the recoil energy, because re-emitted phonons
-      //     are absorbed again elsewhere.  Diagnostic only.
-      //   kaplan_qp_energy_eV : post-relaxation QP energy.  Each bit of energy
-      //     is counted once.  This is the quantity weighted by P(x,y).
+      // Kaplan film model (Part 1):
+      //   kaplan_absorbed_phonon_energy_eV : gross phonon energy handed to the film
+      //      Note: can exceed the recoil energy, because re-emitted phonons are absorbed again elsewhere -> diagnostic only
+      //   kaplan_qp_energy_eV : post-relaxation QP energy
       << "kaplan_absorbed_phonon_energy_eV,"
       << "kaplan_qp_energy_eV,"
       << "kaplan_qp_fraction_of_recoil,"
@@ -126,9 +123,8 @@ TESSERACTEventAction::TESSERACTEventAction()
 
   fOutputFile.flush();
 
-  // One row per BogoliubovQP at creation.  parent_id is the track ID of the
-  // phonon that broke the pair, so per-phonon multiplicity is recoverable by
-  // joining against TESSERACTTrackSteps.csv on (event_id, track_id).
+  // one row per BogoliubovQP at creation
+  // parent_id is the track ID of the phonon that broke the pair, so per-phonon multiplicity is recoverable by joining against TESSERACTTrackSteps.csv on (event_id, track_id)
   fQPCreationFile.open(
       "TESSERACTQPCreation.csv",
       std::ios::trunc);
@@ -144,15 +140,14 @@ TESSERACTEventAction::TESSERACTEventAction()
       << "z_mm,"
       << "process\n";
 
-  // QP energies are a few tenths of a meV; the default six significant digits
-  // would round the gap-edge population into a single value.
+  // QP energies are a few tenths of a meV
   fQPCreationFile.precision(9);
 
   fQPCreationFile.flush();
 
-  // One row per Kaplan absorption (Part 1).  This is the input to the P(x,y)
-  // weighting:  eta = sum(weighted_qp_eV * P(x_local, y_local)) / E_recoil.
-  // Positions are global; convert to fin-local coordinates in analysis.
+  // one row per Kaplan absorption (Part 1)
+  // rhis is the input to the P(x,y) weighting:  eta = sum(weighted_qp_eV * P(x_local, y_local)) / E_recoil
+  // positions are global; convert to fin-local coordinates in analysis!
   fKaplanHitsFile.open(
       "TESSERACTKaplanHits.csv",
       std::ios::trunc);
@@ -247,8 +242,8 @@ void TESSERACTEventAction::EndOfEventAction(
   // G4CMP downsampling represents many physical particles with one statistical primary -> weight included here
   G4double initialEnergy = 0.0;
 
-  // Number of phonons the recoil actually produced
-  // This is not the same as fPhononTracks, which also counts every replacement track created when a phonon changes polarization mid-flight
+  // number of phonons the recoil actually produced
+  // not the same as fPhononTracks, which also counts every replacement track created when a phonon changes polarization mid-flight
   G4int primaryPhononCount = 0;
 
   for (G4int vertexIndex = 0;
@@ -279,8 +274,8 @@ void TESSERACTEventAction::EndOfEventAction(
     }
   }
 
-  // Every primary shares one vertex, so the first one carries the recoil position
-  // Recorded per event so that a randomized source can be correlated against collection efficiency in analysis
+  // every primary shares one vertex, so the first one carries the recoil position
+  // recorded per event so that a randomized source can be correlated against collection efficiency in analysis
   G4ThreeVector recoilPosition(0.0, 0.0, 0.0);
 
   if (event->GetNumberOfPrimaryVertex() > 0
@@ -400,8 +395,8 @@ void TESSERACTEventAction::EndOfEventAction(
       << fKaplanAbsorptionsByChannel[leftChannel] << ','
       << fKaplanAbsorptionsByChannel[rightChannel] << '\n';
 
-  // Row count here must equal quasiparticle_tracks for the same event; if it
-  // does not, RecordQPCreation and CountTrack have diverged at the call site.
+  // row count here must equal quasiparticle_tracks for the same event
+  // if it does not, RecordQPCreation and CountTrack have diverged at the call site :(
   for (const auto& qp : fQPCreations) {
     fQPCreationFile
         << event->GetEventID() << ','
@@ -415,8 +410,8 @@ void TESSERACTEventAction::EndOfEventAction(
         << qp.processName << '\n';
   }
 
-  // Row count here must equal kaplan_absorptions for the same event.
-  // run_id is included because event IDs restart at 0 on every /run/beamOn.
+  // row count here must equal kaplan_absorptions for the same event
+  // run_id is included because event IDs restart at 0 on every /run/beamOn
   const G4Run* currentRun =
       G4RunManager::GetRunManager()->GetCurrentRun();
   const G4int runID =
@@ -525,13 +520,13 @@ void TESSERACTEventAction::AddKaplanAbsorption(
     G4int channel,
     const G4ThreeVector& position,
     G4double globalTime) {
-  // An absorbed phonon is killed, so each track ID can reach this at most
-  // once; no de-duplication set is needed.
+  // an absorbed phonon is killed, so each track ID can reach this at most once
+  // no de-duplication set is needed
   fKaplanAbsorbedEnergy += weightedAbsorbedEnergy;
   fKaplanQPEnergy += weightedQPEnergy;
   ++fKaplanAbsorptions;
 
-  // Single mode reports invalidChannel by design; totals still accumulate.
+  // single mode reports invalidChannel by design -> totals still accumulate
   if (channel != invalidChannel) {
     fKaplanAbsorbedEnergyByChannel[channel] += weightedAbsorbedEnergy;
     fKaplanQPEnergyByChannel[channel] += weightedQPEnergy;

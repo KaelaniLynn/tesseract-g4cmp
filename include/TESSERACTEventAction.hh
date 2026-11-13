@@ -40,10 +40,11 @@ class TESSERACTEventAction : public G4UserEventAction {
       G4double energy,
       G4int channel);
 
-  // Kaplan film model (Part 1).  One call per phonon absorbed at a Si/Al
-  // surface.  weightedAbsorbedEnergy is the gross phonon energy handed to the
-  // film; weightedQPEnergy is Kaplan's post-relaxation QP energy.  Position
-  // and time are those of the absorption point on the Si/Al interface.
+  // Kaplan film model (Part 1)
+  // one call per phonon absorbed at a Si/Al surface
+  // weightedAbsorbedEnergy is the gross phonon energy handed to the film
+  // weightedQPEnergy is Kaplan's post-relaxation QP energy
+  // position and time are those of the absorption point on the Si/Al interface
   void AddKaplanAbsorption(
       G4int trackID,
       G4double weight,
@@ -59,10 +60,8 @@ class TESSERACTEventAction : public G4UserEventAction {
       const G4String& particleName,
       const G4String& processName);
 
-  // One row per BogoliubovQP at the moment it is stacked, recorded from
-  // ClassifyNewTrack before the track is killed. parentID is the track ID of
-  // the phonon that broke the pair, which makes per-phonon multiplicity
-  // recoverable downstream.
+  // one row per BogoliubovQP at the moment it is stacked, recorded from ClassifyNewTrack before the track is killed
+  // parentID is the track ID of the phonon that broke the pair, which makes per-phonon multiplicity recoverable downstream
   void RecordQPCreation(
       G4int parentID,
       G4double energy,
@@ -163,9 +162,8 @@ class TESSERACTEventAction : public G4UserEventAction {
   G4long fQPRecombinationSteps;
   G4long fOtherProcessSteps;
 
-  // Prevent repeated crossings by the same track from being counted multiple
-  // times. Track IDs are unique within an event, so the total and per-channel
-  // bookkeeping can share these sets.
+  // prevent repeated crossings by the same track from being counted multiple times
+  // track IDs are unique within an event, so the total and per-channel bookkeeping can share these sets
   std::unordered_set<G4int> fQuasiparticlesSeenInTungsten;
   std::unordered_set<G4int> fPairBreakingPhonons;
 };

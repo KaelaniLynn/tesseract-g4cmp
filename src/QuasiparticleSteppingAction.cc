@@ -15,12 +15,12 @@
 #include "QuasiparticleSteppingAction.hh"
 #include "TESSERACTDetectorParameters.hh"
 #include "TESSERACTEventAction.hh"
-#include "TESSERACTFilmModel.hh"  // KAPLAN: shared film-model switch
+#include "TESSERACTFilmModel.hh" // KAPLAN: shared film-model switch
 
 #include "G4EventManager.hh"
 #include "G4CMPTrackUtils.hh"
 #include "G4CMPVTrackInfo.hh"
-#include "G4Event.hh"             // KAPLAN
+#include "G4Event.hh" // KAPLAN
 #include "G4GenericMessenger.hh"
 #include "G4Run.hh"
 #include "G4RunManager.hh"
@@ -28,7 +28,7 @@
 #include "G4StepPoint.hh"
 #include "G4StepStatus.hh"
 #include "G4SystemOfUnits.hh"
-#include "G4Threading.hh"         // KAPLAN
+#include "G4Threading.hh" // KAPLAN
 #include "G4ThreeVector.hh"
 #include "G4Track.hh"
 #include "G4VPhysicalVolume.hh"
@@ -40,30 +40,22 @@
 #include <cstdlib>
 #include <fstream>
 #include <iomanip>
-#include <limits>                 // KAPLAN
+#include <limits> // KAPLAN
 #include <string>
 
 using namespace TESSERACTDetectorParameters;
 
 namespace {
 
-// Stuck-QP guards.
-//
-// At low Al/W absorption a QP reflected off the W can diffuse into a vertex
-// of the AluminumLeftFin outline (seen at x = -13.00 um, y = +/-6.50 um).
-// G4CMPQPDiffusion sizes each step from the 2D safety to the nearest edge,
-// which is ~0 at a vertex, so the step collapses to ~3 fs / ~nm.  Each step
-// also costs two tessellated-solid safety queries (the fin is a non-convex
-// G4ExtrudedSolid), so the track advances only a few fs per second of CPU
-// and would need ~1e9 steps to reach the Al trap time.  qpDiffusion steps do
-// not increment the reflection count, so /g4cmp/qpBounces never stops them.
-//
-// Guard 1 (window): over kGuardWindow consecutive steps, if the QP moved less
-// than kGuardMinMove AND its clock advanced less than kGuardMinTime, kill it.
-// A healthy QP advances ~100s of ns in a few tens of steps, so it never
-// trips this.  Kills are logged to TESSERACTStuckQPs.csv.
-//
-// Guard 2 (hard cap): any QP past kMaxQPSteps is killed regardless.
+// Stuck-QP guards
+
+// at low Al/W absorption a QP reflected off the W can diffuse into a vertex of the AluminumLeftFin outline (seen at x = -13.00 um, y = +/-6.50 um)
+// G4CMPQPDiffusion sizes each step from the 2D safety to the nearest edge, which is ~0 at a vertex, so the step collapses to ~3 fs / ~nm
+
+// Guard 1 (window): over kGuardWindow consecutive steps, if the QP moved less than kGuardMinMove AND its clock advanced less than kGuardMinTime, kill it
+//       kills are logged to TESSERACTStuckQPs.csv
+
+// Guard 2 (hard cap): any QP past kMaxQPSteps is killed regardless
 constexpr G4int kGuardWindow  = 1000;
 const G4double  kGuardMinMove = 0.1 * um;
 const G4double  kGuardMinTime = 0.1 * ns;
@@ -99,7 +91,8 @@ std::ofstream& StuckQPStream() {
   return stream;
 }
 
-// Returns true if the QP was killed.  Must be called only for BogoliubovQP.
+// returns true if the QP was killed
+// must be called only for BogoliubovQP.
 G4bool KillIfStuckQP(const G4Step* step) {
   G4Track* track = step->GetTrack();
   if (track->GetTrackStatus() != fAlive) return false;
@@ -145,7 +138,7 @@ G4bool KillIfStuckQP(const G4Step* step) {
       << pos.x() / mm << ',' << pos.y() / mm << ',' << pos.z() / mm << ','
       << t / ns << ',' << post->GetKineticEnergy() / eV << ','
       << volName << ',' << moved / um << ',' << elapsed / ns
-      << std::endl;   // flush so the file is current while the job runs
+      << std::endl;   
 
   G4cout << "[TESSERACT] stuck QP killed: run " << runID
          << " event " << eventID
@@ -158,20 +151,9 @@ G4bool KillIfStuckQP(const G4Step* step) {
   return true;
 }
 
-// KAPLAN: the local KaplanFilmModelSelected() parser was removed.  The mode is
-// now read from TESSERACT::SelectedFilmModel() (TESSERACTFilmModel.hh), the
-// same function the detector construction uses, so the geometry and the
-// stepping action can never disagree about which film model is active.
+// KAPLAN: mode is read from TESSERACT::SelectedFilmModel() (TESSERACTFilmModel.hh)
 
-
-// KAPLAN: validation output for the Kaplan film model.
-//
-// One row per Kaplan absorption, written to TESSERACTKaplanDiagnostics.csv
-// (sequential) or TESSERACTKaplanDiagnostics_t<N>.csv (MT worker N).  Records
-// both deposit fields so the first debug run shows which one the installed
-// G4CMPPhononElectrode fills, the phonons re-emitted by the cascade and their
-// weights (should equal the parent weight), and an energy balance that should
-// be ~0 with subgapAbsorption = 0.
+// one row per Kaplan absorption, written to TESSERACTKaplanDiagnostics.csv
 std::ofstream& KaplanDiagnosticsStream() {
   thread_local std::ofstream stream;
   thread_local G4bool opened = false;
@@ -201,7 +183,7 @@ void WriteKaplanDiagnostics(
 
   const G4double absorbed = pre->GetKineticEnergy();
 
-  // Phonons re-emitted by the Kaplan cascade are secondaries of this step.
+  // phonons re-emitted by the Kaplan cascade are secondaries of this step
   G4double reemitted = 0.0;
   G4int nReemitted = 0;
   G4double wMin = std::numeric_limits<G4double>::max();
@@ -356,7 +338,7 @@ QuasiparticleSteppingAction::
 
   // a value of:
   //   1   -> write every routine phonon step
-  //   10  -> write every 10th routine phonon step and so on...
+  //   10  -> write every 10th routine phonon step and so on
 
   // important steps are written regardless
   auto& phononStrideCommand =
@@ -429,7 +411,7 @@ void QuasiparticleSteppingAction::
     UserSteppingAction(
         const G4Step* step) {
 
-  // KAPLAN: shared selector; parsed once per process, cannot change mid-job.
+  // KAPLAN: shared selector; parsed once per process, cannot change mid-job
   const G4bool kaplanMode =
       TESSERACT::SelectedFilmModel() == TESSERACT::FilmModel::Kaplan;
 
@@ -461,10 +443,8 @@ void QuasiparticleSteppingAction::
       != std::string::npos;
 
 
-  // Stuck-QP guards (see the anonymous namespace above).
-  //
-  // Done before any bookkeeping so that trackStatus below already reads
-  // fStopAndKill and the step is written as the track's final step.
+  // Stuck-QP guards (see the anonymous namespace above)
+  
   if (isQuasiparticle) {
     // Guard 1: no motion and no clock progress over a window of steps
     KillIfStuckQP(step);
@@ -577,15 +557,6 @@ void QuasiparticleSteppingAction::
 
 
   // Kaplan absorption at the Si/Al surface (Part 1 only)
-
-  // The phonon's step ends on the silicon side of an Al boundary and the
-  // electrode kills it.  A reflection also ends on that boundary with an Al
-  // post-step volume, but the track stays alive, so fStopAndKill separates
-  // the two.  At this boundary the deposit on the step is Kaplan's
-  // post-relaxation QP energy (absorberEff = 1).
-  //
-  // Bond pads are named "BondPad_*" (no "Aluminum"), so a pad absorption can
-  // never satisfy this test.
   const G4bool kaplanAbsorption =
       kaplanMode
       && isPhonon
@@ -594,9 +565,6 @@ void QuasiparticleSteppingAction::
       && postVolumeName.find("Aluminum") != std::string::npos
       && track->GetTrackStatus() == fStopAndKill;
 
-  // Depending on the G4CMP version the electrode fills the non-ionizing
-  // deposit, the total deposit, or both (total includes NIEL).  Take one,
-  // never the sum.
   G4double kaplanQPEnergy = 0.0;
   if (kaplanAbsorption) {
     const G4double niel = step->GetNonIonizingEnergyDeposit();
@@ -605,12 +573,7 @@ void QuasiparticleSteppingAction::
   }
 
 
-  // BOND PADS: phonon absorbed by a wire-bond pad (either film model).
-  //
-  // The pads are not read out, so this energy is lost.  The absorption step
-  // has a silicon pre-step volume and carries the deposit (full phonon energy
-  // in explicit mode, post-relaxation QP energy in Kaplan mode), so it must be
-  // kept out of edep_silicon below.
+  // BOND PADS: phonon absorbed by a wire-bond pad (either film model)
   const G4bool bondPadAbsorption =
       isPhonon
       && postStepPoint->GetStepStatus() == fGeomBoundary
@@ -618,7 +581,7 @@ void QuasiparticleSteppingAction::
       && track->GetTrackStatus() == fStopAndKill;
 
 
-  // KAPLAN: per-absorption validation row (debug runs only).
+  // KAPLAN: per-absorption validation row (debug runs only)
   if (kaplanAbsorption && fWriteTrackSteps) {
     WriteKaplanDiagnostics(step, weight, kaplanQPEnergy);
   }
@@ -647,12 +610,6 @@ void QuasiparticleSteppingAction::
         processName);
 
     // standard Geant4 deposited energy
-
-    // G4CMP phonon/QP processes frequently report zero ordinary deposited energy because energy is transferred through track creation and conversion instead
-    // Kaplan deposits sit on a silicon-side step; they are recorded separately
-    // below and kept out of edep_silicon so the two are never mixed.
-    // BOND PADS: pad absorptions also sit on a silicon-side step and are
-    // excluded for the same reason.
     if (!kaplanAbsorption && !bondPadAbsorption) {
       fEventAction->AddEnergyDeposit(
           preVolumeName,
@@ -706,9 +663,6 @@ void QuasiparticleSteppingAction::
     }
   }
 
-
-  // decide whether this step should be written
-
   const G4int stepNumber =
       track->GetCurrentStepNumber();
 
@@ -758,7 +712,7 @@ void QuasiparticleSteppingAction::
       || phononEntersAluminum
       || qpEntersTungsten
       || kaplanAbsorption
-      || bondPadAbsorption       // BOND PADS
+      || bondPadAbsorption      
       || isImportantProcess
       || isPeriodicSample;
 
