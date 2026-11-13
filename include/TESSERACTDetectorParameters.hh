@@ -6,20 +6,21 @@
 
 namespace TESSERACTDetectorParameters {
 
-// Full dimensions. G4Box receives half-lengths at construction time.
+// Full dimensions
+// G4Box receives half-lengths at construction time
 const G4double waferDimX = 10.0 * mm;
 const G4double waferDimY = 10.0 * mm;
 const G4double waferDimZ = 1.0 * mm;
 
 const G4double worldHalfLength = 20.0 * mm;
 
-// Two columns centered at x = +/-2 mm, with 25 QETs per column.
+// Two columns centered at x = +/-2 mm, with 25 QETs per column
 const G4int numberOfChannels = 2;
 const G4int qetsPerChannel = 25;
 const G4double channelOffsetX = 2000.0 * um;
 const G4double adjacentQETOverlapY = 10.0 * um;
 
-// TES copy-number convention used by the detector and analysis code.
+// TES copy-number convention used by the detector and analysis code
 //   0-24  -> left channel  (x = -2 mm)
 //   25-49 -> right channel (x = +2 mm)
 enum DetectorChannel : G4int {
@@ -66,7 +67,7 @@ inline const char* ChannelLabel(G4int channel) {
   return "none";
 }
 
-// Reported Si(100) crystal orientation.
+// Reported Si(100) crystal orientation
 const G4int siliconMillerH = 1;
 const G4int siliconMillerK = 0;
 const G4int siliconMillerL = 0;
