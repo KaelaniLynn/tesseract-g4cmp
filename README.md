@@ -173,13 +173,13 @@ Run it in **batch mode** (no visualization) by passing the macro on the command 
 ```bash
 source setup_env.sh
 cd $BASE/tesseract-g4cmp-build
-./<executable-name> example.mac
+./g4cmpQuasiparticle.cc example.mac
 ```
 
 Or start an **interactive session** and run the macro from the Geant4 prompt, which is useful with visualization:
 
 ```bash
-./<executable-name>
+./g4cmpQuasiparticle.cc
 ```
 ```
 /control/execute example.mac
@@ -194,7 +194,7 @@ The simulation is split into two stages, each with its own macro:
 - **Part 1 (Si → Al): `TESSERACT_recoil_3eV_batch.mac`.** Launches 3 eV recoils at a chosen source position and follows phonon transport through the silicon. Phonons absorbed in the Al fins are handled by G4CMP's Kaplan film model. For each event it records the QP energy created in the fins (with channel, position, and time) and the energy absorbed directly in the W TES (with time). Depends on the surface coefficients T (Si–Al transmission), W (Si–W absorption), and S (specularity), set by `<how T, W, S are set>`.
 - **Part 2 (Al → W): `TESSERACT_QP.mac`.** Launches QPs at fixed positions in a single Al fin and records which ones reach the W TES and their arrival delays. Depends only on the Al–W QP absorption P, set before running:
   ```bash
-  TESSERACT_ALW_QP_ABS=0.6 ./<executable-name> <part2-macro>.mac
+  TESSERACT_ALW_QP_ABS=0.6 ./g4cmpQuasiparticle.cc TESSERACT_QP.mac
   ```
 
 ### Output size
@@ -260,7 +260,7 @@ Run a small test in the `debug` queue first, to confirm the environment works an
 
 source $HOME/tesseract-g4cmp/setup_env.sh
 cd $SCRATCH/g4cmp_runs
-srun -n 1 $BASE/tesseract-g4cmp-build/<executable-name> <run-macro>.mac
+srun -n 1 $BASE/tesseract-g4cmp-build/g4cmpQuasiparticle.cc <run-macro>.mac
 ```
 
 ```bash
