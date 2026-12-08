@@ -1,6 +1,6 @@
 # TESSERACT G4CMP Simulations
 
-G4CMP model of a two-channel TESSERACT sensor: a 10 × 10 × 1 mm³ Si absorber with two channels of 25 QETs each. This README covers installing Geant4/G4CMP, building the simulation, and running it on a local machine or on NERSC.
+G4CMP model of a two-channel TESSERACT sensor: a 10 × 10 × 1 mm³ Si absorber with two channels of 25 QETs each. This README covers installing Geant4/G4CMP, building the simulation, and running it on a local machine or on NERSC. For more information on simulation specifics, check out [FILE NEED TO ADD].
 
 **Tested versions:** Geant4 v11.4.1, G4CMP `g4cmp-V10-05-00`, CMake ≥ 3.16, C++17.
 
