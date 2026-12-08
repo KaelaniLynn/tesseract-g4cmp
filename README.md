@@ -191,7 +191,7 @@ Type `exit` to leave the session.
 
 The simulation is split into two stages, each with its own macro:
 
-- **Part 1 (Si → Al): `TESSERACT_recoil_3eV_batch.mac`.** Launches 3 eV recoils at a chosen source position and follows phonon transport through the silicon. Phonons absorbed in the Al fins are handled by G4CMP's Kaplan film model. For each event it records the QP energy created in the fins (with channel, position, and time) and the energy absorbed directly in the W TES (with time). Depends on the surface coefficients T (Si–Al transmission), W (Si–W absorption), and S (specularity), set by `<how T, W, S are set>`.
+- **Part 1 (Si → Al): `TESSERACT_recoil_3eV_batch.mac`.** Launches 3 eV recoils at a chosen source position and follows phonon transport through the silicon. Phonons absorbed in the Al fins are handled by G4CMP's Kaplan film model. For each event it records the QP energy created in the fins (with channel, position, and time) and the energy absorbed directly in the W TES (with time). Depends on the surface coefficients T (Si–Al transmission), W (Si–W absorption), and S (specularity), set in DetectorConstruction.cc or when sending in the macro.
 - **Part 2 (Al → W): `TESSERACT_QP.mac`.** Launches QPs at fixed positions in a single Al fin and records which ones reach the W TES and their arrival delays. Depends only on the Al–W QP absorption P, set before running:
   ```bash
   TESSERACT_ALW_QP_ABS=0.6 ./g4cmpQuasiparticle.cc TESSERACT_QP.mac
