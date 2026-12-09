@@ -227,7 +227,7 @@ Some notes on these variables:
 - **Set `TESSERACT_FILM_MODEL=kaplan` explicitly.** The default is explicit film transport, not the Kaplan model used for the final results.
 - **Part 2 doesn't need `TESSERACT_GEOMETRY`.** It defaults to `full`.
 - **Side specularity follows the faces by default.** If only `TESSERACT_SPEC_FACES` is set, the side walls use the same value. Set `TESSERACT_SPEC_SIDES` only to scan them separately.
-- **Invalid values are handled differently by different variables.** An invalid value for any of the four surface probabilities aborts the run, so a typo can't mislabel scan data. Values must be a plain number in [0, 1], with no spaces or units. An invalid `TESSERACT_ALW_QP_ABS` prints a warning and falls back to 1.0. Unrecognized geometry, QP-mode, or film-model values print a warning and use the default.
+- **Invalid values are handled differently by different variables.** An invalid value for any of the four surface probabilities aborts the run. Values must be within [0, 1], with no spaces or units. An invalid `TESSERACT_ALW_QP_ABS` prints a warning and falls back to 1.0. Unrecognized geometry, QP-mode, or film-model values print a warning and use the default.
 - **The bond pads are modeled as 1 µm thick Al.** This thickness is a placeholder. Phonons absorbed in the pads are not counted as fin absorption.
 - **Who sets what in production.** In the NERSC scans, `scan.sbatch` sets `TESSERACT_GEOMETRY` and `TESSERACT_FILM_MODEL`, and `run_task.sh` sets the four surface variables from each task line.
 
@@ -262,8 +262,6 @@ The quasiparticle tutorial (`examples/quasiparticle`) is a good introduction to 
 ---
 
 ## 4. Running at NERSC (Perlmutter)
-
-The full parameter scans (525 Part 1 settings × 16 source positions) are too large to run on a laptop. Each setting at each position is an independent run, so they parallelize well.
 
 The final scans were run inside the Docker image through Shifter, as Slurm job arrays. This is the recommended method because it pins the exact Geant4 and G4CMP build. A native build is described afterward as an alternative.
 
@@ -325,7 +323,7 @@ By default the face and side specularities are equal (SF = SS). With `SPLIT=1` t
 
 `run_task.sh` copies `template.mac` to `run.mac` and edits these lines: `/tesseract/source/position`, `/random/setSeeds`, `/run/beamOn`, `/run/printProgress`, and `/tesseract/output/writeTrackSteps` (set to `false`). The template must already contain all five lines, because missing lines are not added. The bounce cap and other fixed settings come from the template unchanged.
 
-**Note:** as shipped, `make_tasks.sh` reproduces an earlier scan with 5 T × 6 W × 6 S = 180 settings at a 5 × 5 × 7 = 175-point grid (31,500 tasks). The final analysis used 525 settings at a 4 × 4 grid with x, y ∈ {−3750, −1250, 1250, 3750} µm and z = −499 µm, 10 events per location, and a bounce cap of 10⁴ (output directory `p1_4x4_cap10000`). To reproduce the final scan, edit `TLIST`, `WLIST`, `SLIST`, `XLIST`, `YLIST`, and `ZLIST` in `make_tasks.sh`, and set the bounce cap in the template.
+**Note:** as shipped, `make_tasks.sh` reproduces an earlier scan with 5 T × 6 W × 6 S = 180 settings at a 5 × 5 × 7 = 175-point grid (31,500 tasks). The final analysis used 525 settings at a 4 × 4 grid with x, y ∈ {−3750, −1250, 1250, 3750} µm and z = −499 µm, 10 events per location, and a bounce cap of 10⁴ (output directory `p1_4x4_cap10000`). To reproduce the final scan, edit `TLIST`, `WLIST`, `SLIST`, `XLIST`, `YLIST`, and `ZLIST` in `make_tasks.sh`, and set the bounce cap in the template!
 
 #### 3. Submit
 
@@ -411,7 +409,7 @@ squeue -u $USER          # check status
 
 #### Full parameter scan on one node
 
-A Perlmutter CPU node has 128 physical cores. The most efficient way to run thousands of independent single-core simulations is to request one whole node and keep all 128 cores busy, starting a new run as soon as one finishes. This uses the same `tasks.txt` and `run_task.sh` as the container method. Set up `$SCAN_DIR` as in step 2 above.
+A Perlmutter CPU node has 128 physical cores. The most efficient way many independent single-core simulations is to request one whole node and keep all 128 cores busy, starting a new run as soon as one finishes. This uses the same `tasks.txt` and `run_task.sh` as the container method. Set up `$SCAN_DIR` as in step 2 above.
 
 `scan_job.sh`:
 ```bash
@@ -472,7 +470,7 @@ The helper scripts `probscan.sh`, `rerun_grid.sh`, and `status.sh` are personal 
 - **`Could not find a package configuration file provided by "Geant4"`:** `Geant4_DIR` is wrong. Use the directory printed by the `find` command in Step 5.
 - **`G4LATTICEDATA` is empty or crystal files aren't found:** you didn't source `g4cmp_env.sh` in this terminal.
 - **Missing Geant4 data errors at runtime:** you didn't source `geant4.sh`, or the data download in Step 4 failed. Rerun the build with an internet connection.
-- **No QPs reach the tungsten:** G4CMP diffuses QPs only in 2D (the XY plane). QPs must be created at a z-position inside the film that the tungsten occupies.
+- **No QPs reach the tungsten:** G4CMP diffuses QPs only in 2D (the XY plane). QPs must be created at a z-position inside the film that the tungsten occupies unfortunately.
 - **Part 2 runs but no QPs are tracked:** the build still has `kKillQuasiparticlesBeforeTracking = true`. Set it to `false` and rebuild (Section 2).
 - **Part 1 collection differs from the writeup:** check that `TESSERACT_FILM_MODEL=kaplan` is set. If it is unset, the simulation uses explicit film transport.
 - **Run aborts with `Invalid TESSERACT_...`:** a surface probability is not a plain number in [0, 1]. Remove units, spaces, or other characters.
