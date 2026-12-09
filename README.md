@@ -2,7 +2,11 @@
 
 G4CMP model of a two-channel TESSERACT sensor: a 10 × 10 × 1 mm³ Si absorber with two channels of 25 QETs each. This README covers installing Geant4/G4CMP, building the simulation, and running it on a local machine or on NERSC. For more information on simulation specifics, check out `TESSERACT_G4CMP_Overview.pdf`.
 
-**Tested versions:** Geant4 v11.4.1, G4CMP `g4cmp-V10-05-00`, CMake ≥ 3.16, C++17.
+**Tested versions:** Geant4 v11.4.1, G4CMP commit `6d3985b2f1b6b776930f42b37b79fef173c74962` (G4CMP-662 branch), CMake ≥ 3.16, C++17.
+
+The G4CMP-662 branch contains a revised walk-on-spheres quasiparticle transport that removes a geometric bias toward the large-area portions of the detector. All final results used this commit. Release tags such as `g4cmp-V10-05-00` do not include this change and will not reproduce the results in `TESSERACT_G4CMP_Overview.pdf`.
+
+A prebuilt Docker image with exactly these versions is available as `kaelaniadcock/tesseract-g4cmp:geant4-11.4.1-g4cmp-6d3985b2-amd64`. It was used for the NERSC scans (see Section 4).
 
 ---
 
@@ -68,18 +72,20 @@ find $BASE/geant4-v11.4.1-install -name Geant4Config.cmake
 
 Note the directory that `find` prints. Passes as `Geant4_DIR` in Step 7.
 
-### Step 6: Clone G4CMP and check out the tested release
+### Step 6: Clone G4CMP and check out the tested commit
 
 ```bash
 cd $BASE
 git clone https://github.com/G4CMP/G4CMP.git
 cd $BASE/G4CMP
 git fetch --all --tags
-git checkout g4cmp-V10-05-00
-git describe --tags --always                     # should print g4cmp-V10-05-00
+git checkout 6d3985b2f1b6b776930f42b37b79fef173c74962
+git rev-parse HEAD                               # should print 6d3985b2f1b6b776930f42b37b79fef173c74962
 ```
 
-Don't use `--depth 1` here. A shallow clone may not include the release tags.
+Don't use `--depth 1` here. A shallow clone may not include the tested commit.
+
+<!-- TODO: confirm 6d3985b2 is reachable from the main G4CMP repo. If the G4CMP-662 branch lives on a fork or unmerged branch, give its URL/branch name here. -->
 
 ### Step 7: Configure G4CMP
 
@@ -92,9 +98,13 @@ cmake \
     -DCMAKE_INSTALL_PREFIX=$BASE/G4CMP-install \
     -DCMAKE_BUILD_TYPE=Release \
     -DCMAKE_CXX_STANDARD=17 \
-    -DGeant4_DIR=$BASE/geant4-v11.4.1-install/lib/Geant4-11.4.1 \
+    -DGeant4_DIR=$BASE/geant4-v11.4.1-install/lib/cmake/Geant4 \
     -DINSTALL_EXAMPLES=ON
 ```
+
+On some Linux systems Geant4 installs into `lib64/` instead of `lib/`. If CMake can't find Geant4, use the path from Step 5.
+
+<!-- TODO: verify INSTALL_EXAMPLES is the correct CMake option name at this G4CMP commit -->
 
 ### Step 8: Build and install G4CMP
 
@@ -147,7 +157,18 @@ cmake \
 cmake --build $BASE/tesseract-g4cmp-build -j8
 ```
 
-The executable g4cmpQuasiparticle.cc appears in `tesseract-g4cmp-build/`.
+The executable `g4cmpQuasiparticle` appears in `tesseract-g4cmp-build/`. (`g4cmpQuasiparticle.cc` is the source file, not the program.)
+
+### Part 1 and Part 2 need different builds
+
+Part 1 kills QPs before they are tracked. This is set at compile time, not in a macro:
+
+```cpp
+// QuasiparticleActionInitialization.cc, line 23
+constexpr G4bool kKillQuasiparticlesBeforeTracking = true;
+```
+
+Leave this `true` for Part 1. For Part 2, set it to `false` and rebuild. A Part 1 build will run the Part 2 macro without errors but will not track any QPs. To avoid rebuilding each time, you can keep two build directories (for example `tesseract-g4cmp-build-p1` and `tesseract-g4cmp-build-p2`).
 
 ---
 
@@ -161,25 +182,29 @@ A Geant4 simulation is controlled by a **macro**. A minimal macro example:
 /run/verbose 1
 /run/initialize
 
-/g4cmp/phononBounces 10000          # bounce cap per phonon
+/g4cmp/phononBounces 10000                # bounce cap per phonon
 /g4cmp/temperature 0.05 K
 
-/gps/pos/centre 0 0 -499 um         # source position
-/run/beamOn 10                      # number of events
+/tesseract/source/position 0 0 -499 um    # source position
+/run/beamOn 10                            # number of events
 ```
+
+<!-- TODO: confirm /g4cmp/temperature exists at this G4CMP commit, and confirm the argument format of /tesseract/source/position -->
+
+Source positions are set with the simulation's own `/tesseract/source/...` commands, not with `/gps/`. To randomize the recoil location instead of using a fixed position, use `/tesseract/source/randomize`. <!-- TODO: add argument format -->
 
 Run it in **batch mode** (no visualization) by passing the macro on the command line:
 
 ```bash
 source setup_env.sh
 cd $BASE/tesseract-g4cmp-build
-./g4cmpQuasiparticle.cc example.mac
+./g4cmpQuasiparticle example.mac
 ```
 
 Or start an **interactive session** and run the macro from the Geant4 prompt, which is useful with visualization:
 
 ```bash
-./g4cmpQuasiparticle.cc
+./g4cmpQuasiparticle
 ```
 ```
 /control/execute example.mac
@@ -187,19 +212,44 @@ Or start an **interactive session** and run the macro from the Geant4 prompt, wh
 
 Type `exit` to leave the session.
 
+### Runtime configuration (environment variables)
+
+Geometry, film model, and surface and QP parameters are read from environment variables when the program starts. Set them on the command line or `export` them before running.
+
+| Variable | Sets | Default | Final scans |
+|---|---|---|---|
+| `TESSERACT_GEOMETRY` | Detector geometry | <!-- TODO --> | `full` |
+| `TESSERACT_FILM_MODEL` | Phonon absorption model in the Al fins | <!-- TODO --> | `kaplan` |
+| `TESSERACT_SIAL_TRANS` | T: Si–Al phonon transmission | <!-- TODO --> | scanned |
+| `TESSERACT_SIW_ABS` | W: Si–W phonon absorption | <!-- TODO --> | scanned |
+| `TESSERACT_SPEC_FACES` | S on the top and bottom faces | <!-- TODO --> | scanned (equal to sides) |
+| `TESSERACT_SPEC_SIDES` | S on the side walls | <!-- TODO --> | scanned (equal to faces) |
+| `TESSERACT_QP_MODE` | QP preset: physical tungsten, or `uniformity` | physical (`kTrueTungsten`) | physical |
+| `TESSERACT_ALW_QP_ABS` | P: Al–W QP absorption (physical preset only) | <!-- TODO --> | scanned in Part 2 |
+
+**Uniformity test.** `TESSERACT_QP_MODE=uniformity` selects the `kUniformityTest` preset. This gives tungsten the same QP gap and transport parameters as aluminum and lets QPs cross the Al–W interface freely, so W is indistinguishable from Al. QP death locations should then be uniform. This was used to validate the G4CMP-662 transport. `TESSERACT_ALW_QP_ABS` has no effect in this mode.
+
 ### Part 1 and Part 2 macros
 
-The simulation is split into two stages, each with its own macro:
+The simulation is split into two stages, each with its own macro and build (see Section 2):
 
-- **Part 1 (Si → Al): `TESSERACT_recoil_3eV_batch.mac`.** Launches 3 eV recoils at a chosen source position and follows phonon transport through the silicon. Phonons absorbed in the Al fins are handled by G4CMP's Kaplan film model. For each event it records the QP energy created in the fins (with channel, position, and time) and the energy absorbed directly in the W TES (with time). Depends on the surface coefficients T (Si–Al transmission), W (Si–W absorption), and S (specularity), set in DetectorConstruction.cc or when sending in the macro.
+- **Part 1 (Si → Al): `TESSERACT_recoil_3eV_batch.mac`.** Launches 3 eV recoils at a chosen source position and follows phonon transport through the silicon. Phonons absorbed in the Al fins are handled by G4CMP's Kaplan film model. For each event it records the QP energy created in the fins (with channel, position, and time) and the energy absorbed directly in the W TES (with time). Depends on the surface coefficients T (Si–Al transmission), W (Si–W absorption), and S (specularity), set through the environment variables above:
+  ```bash
+  TESSERACT_GEOMETRY=full TESSERACT_FILM_MODEL=kaplan \
+  TESSERACT_SIAL_TRANS=0.31 TESSERACT_SIW_ABS=0.8 \
+  TESSERACT_SPEC_FACES=0.6 TESSERACT_SPEC_SIDES=0.6 \
+      ./g4cmpQuasiparticle TESSERACT_recoil_3eV_batch.mac
+  ```
 - **Part 2 (Al → W): `TESSERACT_QP.mac`.** Launches QPs at fixed positions in a single Al fin and records which ones reach the W TES and their arrival delays. Depends only on the Al–W QP absorption P, set before running:
   ```bash
-  TESSERACT_ALW_QP_ABS=0.6 ./g4cmpQuasiparticle.cc TESSERACT_QP.mac
+  TESSERACT_ALW_QP_ABS=0.6 ./g4cmpQuasiparticle TESSERACT_QP.mac
   ```
+
+<!-- TODO: confirm whether Part 2 also needs TESSERACT_GEOMETRY=full -->
 
 ### Output size
 
-Saving every step produces large files. Use `/tesseract/output/phononStepStride` and `/tesseract/output/qpStepStride` to save every Nth step, or save only what you need, before running many events.
+Saving every step produces large files. Use `/tesseract/output/phononStepStride` and `/tesseract/output/qpStepStride` to save every Nth step, or save only what you need, before running many events. The production scans turn step output off entirely (`writeTrackSteps false`) and use only `TESSERACTEventSummary.csv` (see Section 5).
 
 ### More G4CMP examples
 
@@ -213,12 +263,45 @@ The quasiparticle tutorial (`examples/quasiparticle`) is a good introduction to 
 
 The full parameter scans (525 Part 1 settings × 16 source positions) are too large to run on a laptop. Each setting at each position is an independent run, so they parallelize well.
 
-### One-time setup
+The final scans were run inside the Docker image through Shifter, as Slurm job arrays. This is the recommended method because it pins the exact Geant4 and G4CMP build. A native build with GNU `parallel` is described afterward as an alternative.
 
 Log in:
 ```bash
 ssh <username>@perlmutter.nersc.gov
 ```
+
+### Where to put files
+
+- **Installs and code:** `$HOME` or `/global/cfs/cdirs/<project>` (persistent)
+- **Simulation output:** `$SCRATCH` (fast and large, but **files not accessed for 8 weeks are purged**, so copy finished results elsewhere)
+
+### Recommended: Shifter container and job arrays
+
+Pull the image once:
+
+```bash
+shifterimg pull kaelaniadcock/tesseract-g4cmp:geant4-11.4.1-g4cmp-6d3985b2-amd64
+```
+
+Clone this repository to `$HOME/g4/tesseract-g4cmp`. <!-- TODO: state whether the simulation is built inside the image or from the clone, and give the build command if needed -->
+
+The scan has three pieces. `make_tasks.sh` writes the task list, with one line per (setting, source position). `run_task.sh` runs a single task: it sets the `TESSERACT_*` variables, writes the macro, and runs `g4cmpQuasiparticle` with `writeTrackSteps false`. `scan.sbatch` is a Slurm job array in which each array element runs a slice of the task list inside the Shifter image, using `xargs -P` to keep every core busy. `scan.sbatch` sources the Geant4, G4CMP, and repository setup scripts itself.
+
+```bash
+cd $HOME/g4/tesseract-g4cmp
+./make_tasks.sh
+sbatch scan.sbatch
+```
+
+<!-- TODO: confirm where make_tasks.sh writes the task list and whether scan.sbatch needs --array=... on the command line -->
+
+**Note:** as shipped, `make_tasks.sh` reproduces an earlier scan with 5 T × 6 W × 6 S = 180 settings at a 5 × 5 × 7 = 175-point grid. The final analysis used 525 settings at a 4 × 4 grid with x, y ∈ {−3750, −1250, 1250, 3750} µm and z = −499 µm, 10 events per location, and a bounce cap of 10⁴ (output directory `p1_4x4_cap10000`). Edit the grid in `make_tasks.sh` to reproduce the final scan. <!-- TODO: update make_tasks.sh or add a flag for the final grid -->
+
+The repository also contains an entrypoint script that the Dockerfile does not use (there is no `COPY` or `ENTRYPOINT` for it). It isn't needed with `scan.sbatch`. <!-- TODO: remove it, or wire it into the Dockerfile -->
+
+### Alternative: native build
+
+#### One-time setup
 
 Load a compiler and CMake, then follow Section 1 with `BASE` set to a directory in `$HOME` or your project space:
 
@@ -238,12 +321,9 @@ source $BASE/geant4-v11.4.1-install/bin/geant4.sh
 source $BASE/G4CMP-install/share/G4CMP/g4cmp_env.sh
 ```
 
-### Where to put files
+With `BASE=$HOME/g4`, Section 2 clones the repository to `$HOME/g4/tesseract-g4cmp`, which is the path the job scripts below use.
 
-- **Installs and code:** `$HOME` or `/global/cfs/cdirs/<project>` (persistent)
-- **Simulation output:** `$SCRATCH` (fast and large, but **files not accessed for 8 weeks are purged**, so copy finished results elsewhere)
-
-### Pilot job
+#### Pilot job
 
 Run a small test in the `debug` queue first, to confirm the environment works and to measure how long one run takes.
 
@@ -258,9 +338,9 @@ Run a small test in the `debug` queue first, to confirm the environment works an
 #SBATCH -J g4cmp_test
 #SBATCH -o logs/%x_%j.out
 
-source $HOME/tesseract-g4cmp/setup_env.sh
+source $HOME/g4/tesseract-g4cmp/setup_env.sh
 cd $SCRATCH/g4cmp_runs
-srun -n 1 $BASE/tesseract-g4cmp-build/g4cmpQuasiparticle.cc <run-macro>.mac
+srun -n 1 $BASE/tesseract-g4cmp-build/g4cmpQuasiparticle <run-macro>.mac
 ```
 
 ```bash
@@ -269,7 +349,7 @@ sbatch test_job.sh
 squeue -u $USER          # check status
 ```
 
-### Full parameter scan on one node
+#### Full parameter scan on one node
 
 A Perlmutter CPU node has 128 physical cores. The most efficient way to run thousands of independent single-core simulations is to request one whole node and keep all 128 cores busy, starting a new run as soon as one finishes. GNU `parallel` handles this.
 
@@ -291,7 +371,7 @@ T0.28_W0.2_S0.6 -1250 1250
 #SBATCH -J part1_scan
 #SBATCH -o logs/%x_%j.out
 
-source $HOME/tesseract-g4cmp/setup_env.sh
+source $HOME/g4/tesseract-g4cmp/setup_env.sh
 module load parallel
 export G4FORCENUMBEROFTHREADS=1     # one thread per run; parallel provides the concurrency
 
@@ -313,6 +393,8 @@ parallel -j 128 --colsep ' ' \
     --joblog $SCANDIR/joblog.txt --resume \
     run_one {1} {2} {3} :::: runs.txt
 ```
+
+<!-- TODO: replace the placeholder with the real run command: set the TESSERACT_* variables from $setting, write a macro with /tesseract/source/position $x $y -499 um, and run $BASE/tesseract-g4cmp-build/g4cmpQuasiparticle on it (run_task.sh already does this and could be called here) -->
 
 ```bash
 sbatch scan_job.sh
@@ -340,6 +422,10 @@ rsync -avP <username>@<remote-host>:<remote-path>/ <local-path>/
 
 Example analysis notebooks are in the `AnalysisTools/` folder.
 
+The analysis tools expect different outputs. The scan pipeline (`run_task.sh` and the final notebook) uses `TESSERACTEventSummary.csv`, with step output turned off. `combine_grid.py` reads per-step track CSVs, so runs meant for it must have `writeTrackSteps` enabled. In `combine_grid.py`, `CAP` is set to 2500. Change it to 10000 to match the final runs, or the `at_cap` flag will be wrong. (`GAP` in that script is unused.)
+
+The helper scripts `probscan.sh`, `rerun_grid.sh`, and `status.sh` are personal macOS tools. They hardcode paths under `/Users/darkmatter/...` and the macOS system Python, and `status.sh` uses the macOS-only `stat -f`. To use them elsewhere, replace the paths with `$BASE`, call `python3`, and use `stat -c` on Linux. The reference numbers printed by `probscan.sh` (baseline 73.5, measured 28.92) are from an earlier analysis.
+
 ---
 
 ## Troubleshooting
@@ -348,6 +434,9 @@ Example analysis notebooks are in the `AnalysisTools/` folder.
 - **`G4LATTICEDATA` is empty or crystal files aren't found:** you didn't source `g4cmp_env.sh` in this terminal.
 - **Missing Geant4 data errors at runtime:** you didn't source `geant4.sh`, or the data download in Step 4 failed. Rerun the build with an internet connection.
 - **No QPs reach the tungsten:** G4CMP diffuses QPs only in 2D (the XY plane). QPs must be created at a z-position inside the film that the tungsten occupies.
+- **Part 2 runs but no QPs are tracked:** the build still has `kKillQuasiparticlesBeforeTracking = true`. Set it to `false` and rebuild (Section 2).
+- **NERSC jobs fail immediately with missing files:** the path to `setup_env.sh` in the job script doesn't match where you cloned the repository. With `BASE=$HOME/g4`, it is `$HOME/g4/tesseract-g4cmp/setup_env.sh`.
+- **Results differ from `TESSERACT_G4CMP_Overview.pdf`:** check that G4CMP is at commit `6d3985b2` (G4CMP-662 branch) and not a release tag.
 - **Simulation never finishes:** check that phonons have a loss channel and that the bounce cap is set. With no absorption anywhere and no cap, phonons can bounce indefinitely.
 
 ## References
@@ -355,4 +444,5 @@ Example analysis notebooks are in the `AnalysisTools/` folder.
 - G4CMP: M. H. Kelsey *et al.*, Nucl. Instrum. Methods Phys. Res. A **1055**, 168473 (2023); https://github.com/G4CMP/G4CMP
 - Geant4: https://geant4.web.cern.ch
 - Measured device: R. Anthony-Petersen *et al.*, arXiv:2410.16510
+- TESSERACT dark matter limits: T. K. Bui *et al.* (TESSERACT Collaboration), arXiv:2503.03683
 - NERSC Perlmutter documentation: https://docs.nersc.gov
