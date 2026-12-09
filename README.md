@@ -263,7 +263,7 @@ The quasiparticle tutorial (`examples/quasiparticle`) is a good introduction to 
 
 ## 4. Running at NERSC (Perlmutter)
 
-The final scans were run inside the Docker image through Shifter, as Slurm job arrays. This is the recommended method because it pins the exact Geant4 and G4CMP build. A native build is described afterward as an alternative.
+The final scans were run inside the Docker image through Shifter, as Slurm job arrays. This is the recommended method because it pins the exact Geant4 and G4CMP build.
 
 Log in:
 ```bash
@@ -325,6 +325,19 @@ By default the face and side specularities are equal (SF = SS). With `SPLIT=1` t
 
 **Note:** as shipped, `make_tasks.sh` reproduces an earlier scan with 5 T × 6 W × 6 S = 180 settings at a 5 × 5 × 7 = 175-point grid (31,500 tasks). The final analysis used 525 settings at a 4 × 4 grid with x, y ∈ {−3750, −1250, 1250, 3750} µm and z = −499 µm, 10 events per location, and a bounce cap of 10⁴ (output directory `p1_4x4_cap10000`). To reproduce the final scan, edit `TLIST`, `WLIST`, `SLIST`, `XLIST`, `YLIST`, and `ZLIST` in `make_tasks.sh`, and set the bounce cap in the template!
 
+#### Pilot job
+
+Run a small test in the `debug` queue first, to confirm the environment works and to measure how long one run takes. Submit a single array element with a smaller chunk:
+
+```bash
+mkdir -p logs
+sbatch -q debug -t 00:30:00 --array=0 \
+       --export=ALL,SCAN_DIR=$SCAN_DIR,CHUNK=128 scan.sbatch
+squeue -u $USER          # check status
+```
+
+Command-line options override the `#SBATCH` lines in `scan.sbatch`, so this runs the first 128 tasks for at most 30 minutes without editing the script. Each run directory's `t_start` and `DONE` files contain Unix timestamps, so their difference is the run time. Runs finished in the pilot are skipped by the full scan.
+
 #### 3. Submit
 
 Each array element runs `CHUNK` tasks (default 1280), with `NPAR` running at once (default 128). Set the array size from the number of tasks:
@@ -356,92 +369,6 @@ grep FAIL tess_scan_*.out                # lists incomplete runs
 To rerun failures, resubmit the same `sbatch` command. Finished runs are skipped.
 
 **Directory names round to one decimal** (`T%.1f` in `run_task.sh`). Settings that differ only in the second decimal, such as T = 0.26 and T = 0.31, share a directory, and one of them is silently skipped. Use one-decimal values or change the format in `run_task.sh` to `%.2f`.
-
-### Alternative: native build
-
-#### One-time setup
-
-Load a compiler and CMake, then follow Section 1 with `BASE` set to a directory in `$HOME` or your project space:
-
-```bash
-module load PrgEnv-gnu cmake
-export BASE=$HOME/g4
-```
-
-Build on a login node. Geant4 takes a while, so `-j8` is a reasonable limit there.
-
-On NERSC, add the module loads to `setup_env.sh` so they're applied in every session and job:
-
-```bash
-module load PrgEnv-gnu cmake
-export BASE=$HOME/g4
-source $BASE/geant4-v11.4.1-install/bin/geant4.sh
-source $BASE/G4CMP-install/share/G4CMP/g4cmp_env.sh
-```
-
-With `BASE=$HOME/g4`, Section 2 clones the repository to `$HOME/g4/tesseract-g4cmp`, which is the path the job scripts below use.
-
-#### Pilot job
-
-Run a small test in the `debug` queue first, to confirm the environment works and to measure how long one run takes.
-
-`test_job.sh`:
-```bash
-#!/bin/bash
-#SBATCH -A <account>
-#SBATCH -C cpu
-#SBATCH -q debug
-#SBATCH -t 00:30:00
-#SBATCH -N 1
-#SBATCH -J g4cmp_test
-#SBATCH -o logs/%x_%j.out
-
-source $HOME/g4/tesseract-g4cmp/setup_env.sh
-cd $SCRATCH/g4cmp_runs
-srun -n 1 $BASE/tesseract-g4cmp-build/g4cmpQuasiparticle <run-macro>.mac
-```
-
-```bash
-mkdir -p logs $SCRATCH/g4cmp_runs
-sbatch test_job.sh
-squeue -u $USER          # check status
-```
-
-#### Full parameter scan on one node
-
-A Perlmutter CPU node has 128 physical cores. The most efficient way many independent single-core simulations is to request one whole node and keep all 128 cores busy, starting a new run as soon as one finishes. This uses the same `tasks.txt` and `run_task.sh` as the container method. Set up `$SCAN_DIR` as in step 2 above.
-
-`scan_job.sh`:
-```bash
-#!/bin/bash
-#SBATCH -A <account>
-#SBATCH -C cpu
-#SBATCH -q regular
-#SBATCH -N 1
-#SBATCH -t 24:00:00
-#SBATCH -J part1_scan
-#SBATCH -o logs/%x_%j.out
-
-source $HOME/g4/tesseract-g4cmp/setup_env.sh
-export G4FORCENUMBEROFTHREADS=1     # one thread per run; xargs provides the concurrency
-
-export SCAN_DIR=$SCRATCH/scan_p1_v1
-export EXE=$BASE/tesseract-g4cmp-build/g4cmpQuasiparticle
-export TEMPLATE=$SCAN_DIR/template.mac
-export TESSERACT_GEOMETRY=full TESSERACT_FILM_MODEL=kaplan
-
-xargs -P 128 -L 1 "$$SCAN_DIR/run_task.sh" < "$$SCAN_DIR/tasks.txt"
-```
-
-```bash
-sbatch scan_job.sh
-```
-
-- `-P 128` runs one simulation per physical core. When a run finishes, the next line of `tasks.txt` starts immediately.
-- `G4FORCENUMBEROFTHREADS=1` stops each Geant4 process from starting its own worker threads, which would oversubscribe the node.
-- If the job hits its time limit, resubmit the same script. `run_task.sh` skips runs that already have a `DONE` file.
-- The `regular` queue allows up to 48 hours. If the scan needs more, split `tasks.txt` into chunks and submit one node per chunk.
-- Before analysis, check that every run finished, using the completion checks in step 4 above.
 
 ### Copying results
 
@@ -476,7 +403,6 @@ The helper scripts `probscan.sh`, `rerun_grid.sh`, and `status.sh` are personal 
 - **Run aborts with `Invalid TESSERACT_...`:** a surface probability is not a plain number in [0, 1]. Remove units, spaces, or other characters.
 - **Executable fails inside Shifter with missing libraries:** it was built outside the image. Rebuild it inside the image (Section 4, step 1).
 - **Some scan settings have no output folder:** two settings rounded to the same folder name (Section 4, step 4).
-- **NERSC jobs fail immediately with missing files:** the path to `setup_env.sh` in the job script doesn't match where you cloned the repository. With `BASE=$HOME/g4`, it is `$HOME/g4/tesseract-g4cmp/setup_env.sh`.
 - **Results differ from `TESSERACT_G4CMP_Overview.pdf`:** check that G4CMP is at commit `6d3985b2` (G4CMP-662 branch) and not a release tag.
 - **Simulation never finishes:** check that phonons have a loss channel and that the bounce cap is set. With no absorption anywhere and no cap, phonons can bounce indefinitely.
 
